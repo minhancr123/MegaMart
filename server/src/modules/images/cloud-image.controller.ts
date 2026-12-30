@@ -9,13 +9,18 @@ import {
   UseInterceptors,
   UploadedFiles,
   UploadedFile,
+  UseGuards,
 } from "@nestjs/common";
 import { FilesInterceptor, FileInterceptor } from "@nestjs/platform-express";
-import { ApiTags, ApiOperation, ApiConsumes } from "@nestjs/swagger";
+import { ApiTags, ApiOperation, ApiConsumes, ApiBearerAuth } from "@nestjs/swagger";
 import { CloudinaryImageSyncService } from "./cloudinary-sync.service";
+import { JwtAuthGuard } from "src/guards/jwt-auth.guard";
+import { AdminGuard } from "src/guards/admin.guard";
 
 @ApiTags("Admin - Cloud Images")
+@ApiBearerAuth("JWT-auth")
 @Controller("admin/cloud-images")
+@UseGuards(JwtAuthGuard, AdminGuard)
 export class CloudImageController {
   constructor(private readonly cloudImageService: CloudinaryImageSyncService) {}
 

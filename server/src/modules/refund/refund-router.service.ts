@@ -1,8 +1,10 @@
-import { Injectable, Logger } from "@nestjs/common";
+import { Injectable, Logger, Optional } from "@nestjs/common";
 import { PrismaService } from "src/prismaClient/prisma.service";
 import { WalletRefundProvider } from "./providers/wallet-refund.provider";
 import { SepayRefundProvider } from "./providers/sepay-refund.provider";
 import { ManualRefundProvider } from "./providers/manual-refund.provider";
+import { VnpayRefundProvider } from "./providers/vnpay-refund.provider";
+import { MomoRefundProvider } from "./providers/momo-refund.provider";
 import {
   RefundChannel,
   RefundResult,
@@ -25,6 +27,8 @@ export class RefundRouterService {
     private readonly walletProvider: WalletRefundProvider,
     private readonly sepayProvider: SepayRefundProvider,
     private readonly manualProvider: ManualRefundProvider,
+    @Optional() private readonly vnpayProvider?: VnpayRefundProvider,
+    @Optional() private readonly momoProvider?: MomoRefundProvider,
   ) {}
 
   pickChannel(order: any, request: any): RefundChannel {
@@ -37,6 +41,18 @@ export class RefundRouterService {
       String(p?.provider),
     );
     if (providers.includes("BANK_TRANSFER")) return "SEPAY";
+    if (
+      providers.includes("VNPAY") &&
+      String(process.env.VNPAY_REFUND_ENABLED || "false").toLowerCase() ===
+        "true"
+    )
+      return "VNPAY";
+    if (
+      providers.includes("MOMO") &&
+      String(process.env.MOMO_REFUND_ENABLED || "false").toLowerCase() ===
+        "true"
+    )
+      return "MOMO";
     if (providers.includes("WALLET")) return "WALLET";
     if (providers.includes("COD")) return "WALLET";
     return "MANUAL";
@@ -49,8 +65,31 @@ export class RefundRouterService {
   ): Promise<RefundResult> {
     const channel =
       request?.channel || this.pickChannel(orderWithPayments, request);
+    // Runtime override lưu trong Settings (nếu có) thắng env cho SEPAY/VNPAY/MOMO.
+    let runtimeEnabled: boolean | undefined;
+    if (["SEPAY", "VNPAY", "MOMO"].includes(String(channel))) {
+      const settings = await this.prisma.settings.findFirst({
+        select: { refundChannels: true },
+      });
+      const overrides: any =
+        settings?.refundChannels && typeof settings.refundChannels === "object"
+          ? settings.refundChannels
+          : {};
+      const o = overrides[String(channel)];
+      if (typeof o === "boolean") runtimeEnabled = o;
+      else if (typeof o?.enabled === "boolean") runtimeEnabled = o.enabled;
+      if (runtimeEnabled === false) {
+        return {
+          ok: false,
+          status: "APPROVED",
+          channel: "MANUAL",
+          needsManualFallback: true,
+          failureReason: "Kênh hoàn tiền đang tắt từ cấu hình vận hành",
+        };
+      }
+    }
     const ctx = {
-      request,
+      request: { ...request, ...(runtimeEnabled !== undefined ? { runtimeEnabled } : {}) },
       order: orderWithPayments,
       payments: orderWithPayments?.payments || [],
     };
@@ -62,10 +101,50 @@ export class RefundRouterService {
         request: { ...request, channel },
       });
     } else if (channel === "SEPAY") {
-      result = await this.sepayProvider.refund({
-        ...ctx,
-        request: { ...request, channel },
-      });
+      if (!this.sepayProvider) {
+        result = {
+          ok: false,
+          status: "APPROVED",
+          channel: "MANUAL",
+          needsManualFallback: true,
+          failureReason: "Kênh SePay chưa khả dụng",
+        };
+      } else {
+        result = await this.sepayProvider.refund({
+          ...ctx,
+          request: { ...request, channel },
+        });
+      }
+    } else if (channel === "VNPAY") {
+      if (!this.vnpayProvider) {
+        result = {
+          ok: false,
+          status: "APPROVED",
+          channel: "MANUAL",
+          needsManualFallback: true,
+          failureReason: "Kênh VNPay chưa khả dụng",
+        };
+      } else {
+        result = await this.vnpayProvider.refund({
+          ...ctx,
+          request: { ...request, channel },
+        });
+      }
+    } else if (channel === "MOMO") {
+      if (!this.momoProvider) {
+        result = {
+          ok: false,
+          status: "APPROVED",
+          channel: "MANUAL",
+          needsManualFallback: true,
+          failureReason: "Kênh MoMo chưa khả dụng",
+        };
+      } else {
+        result = await this.momoProvider.refund({
+          ...ctx,
+          request: { ...request, channel },
+        });
+      }
     } else {
       // MANUAL: nếu request đã APPROVED nghĩa là admin xác nhận đã chuyển tay -> COMPLETED
       result = await this.manualProvider.refund({
@@ -74,31 +153,6 @@ export class RefundRouterService {
       });
     }
 
-    // Fallback SePay -> MANUAL: giữ APPROVED + ghi failureReason để admin chuyển tay
-    const finalChannel = result.needsManualFallback ? "MANUAL" : result.channel;
-    const finalStatus = result.needsManualFallback ? "APPROVED" : result.status;
-
-    await (this.prisma as any).refundRequest
-      .update({
-        where: { id: request.id },
-        data: {
-          channel: finalChannel,
-          status: finalStatus,
-          externalRefundId: result.externalRefundId || undefined,
-          failureReason: result.failureReason || undefined,
-          rawResponse: result.rawResponse ?? undefined,
-        },
-      })
-      .catch((e: any) =>
-        this.logger.warn(
-          `Persist refund result failed ${request.id}: ${e?.message}`,
-        ),
-      );
-
-    return {
-      ...result,
-      channel: finalChannel,
-      status: finalStatus,
-    };
+    return result;
   }
 }

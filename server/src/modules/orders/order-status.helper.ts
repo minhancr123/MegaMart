@@ -108,14 +108,7 @@ export function shouldRestoreOnHand(
   fromStatus: OrderStatus,
   toStatus: OrderStatus,
 ): boolean {
-  if (fromStatus === OrderStatus.FAILED) return false;
-  if (toStatus === OrderStatus.REFUNDED) return true;
-  const isTerminal =
-    toStatus === OrderStatus.CANCELED || toStatus === OrderStatus.FAILED;
-  return (
-    isTerminal &&
-    !(PRE_FULFILLMENT_STATUSES as readonly OrderStatus[]).includes(fromStatus)
-  );
+  return false; // Physical returns require receiving and QC, independently of payment status.
 }
 
 /**

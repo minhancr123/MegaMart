@@ -5,6 +5,8 @@ import {
   IsString,
   IsArray,
   IsNumber,
+  IsInt,
+  IsBoolean,
   Min,
 } from "class-validator";
 import { formatPrice } from "src/utils/price.util";
@@ -59,9 +61,44 @@ export class CreateProductDto {
   @IsOptional()
   @IsString()
   categoryId?: string;
+
+  @ApiProperty({
+    description: "VAT percent for this product (e.g. 10). Empty uses VAT_RATE env.",
+    required: false,
+  })
+  @IsOptional()
+  @IsNumber()
+  @Min(0)
+  taxRate?: number;
 }
 
 export class CreateVariantDto {
+  @IsOptional()
+  @IsInt()
+  @Min(1)
+  weightGrams?: number;
+  @IsOptional()
+  @IsInt()
+  @Min(1)
+  lengthCm?: number;
+  @IsOptional()
+  @IsInt()
+  @Min(1)
+  widthCm?: number;
+  @IsOptional()
+  @IsInt()
+  @Min(1)
+  heightCm?: number;
+  @ApiProperty({ required: false, description: "Variant must have serials to sell" })
+  @IsOptional()
+  @IsBoolean()
+  serialRequired?: boolean;
+  @ApiProperty({ required: false, description: "Warranty months (0/null = none)" })
+  @IsOptional()
+  @IsInt()
+  @Min(0)
+  warrantyMonths?: number;
+
   @ApiProperty({
     description: "Product variant SKU",
     example: "IP15P-128-NT",

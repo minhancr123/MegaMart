@@ -1,3 +1,4 @@
+import { WebhookInboxModule } from "./modules/webhook-inbox/webhook-inbox.module";
 import { Module } from "@nestjs/common";
 import { ConfigModule } from "@nestjs/config";
 import { ScheduleModule } from "@nestjs/schedule";
@@ -48,6 +49,7 @@ import { EmailModule } from "./modules/email/email.module";
       isGlobal: true,
     }),
     ScheduleModule.forRoot(),
+    WebhookInboxModule,
     // Rate Limiting - Chống spam/DDoS
     // Lưu ý: frontend burst 5-10 requests khi load trang (StrictMode dev còn
     // nhân đôi), nên limit phải cao hơn burst bình thường. Flood thật (100+/s)
@@ -55,18 +57,18 @@ import { EmailModule } from "./modules/email/email.module";
     ThrottlerModule.forRoot([
       {
         name: "short",
-        ttl: 1000, // 1 giây
-        limit: 15, // Max 15 requests/giây (cũ: 3 — chặn cả user thường)
+        ttl: Number(process.env.THROTTLE_SHORT_TTL_MS || 1000),
+        limit: Number(process.env.THROTTLE_SHORT_LIMIT || 15),
       },
       {
         name: "medium",
-        ttl: 10000, // 10 giây
-        limit: 100, // Max 100 requests/10 giây (cũ: 20)
+        ttl: Number(process.env.THROTTLE_MEDIUM_TTL_MS || 10000),
+        limit: Number(process.env.THROTTLE_MEDIUM_LIMIT || 100),
       },
       {
         name: "long",
-        ttl: 60000, // 1 phút
-        limit: 600, // Max 600 requests/phút (cũ: 100)
+        ttl: Number(process.env.THROTTLE_LONG_TTL_MS || 60000),
+        limit: Number(process.env.THROTTLE_LONG_LIMIT || 600),
       },
     ]),
     AuthModule,

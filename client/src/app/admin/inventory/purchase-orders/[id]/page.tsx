@@ -181,6 +181,9 @@ export default function PurchaseOrderDetailPage() {
                   </p>
                 )}
                 {po.notes && <p className="italic">“{po.notes}”</p>}
+                <p className="text-xs text-muted-foreground">
+                  Dung sai nhận dư: {Number(po.overReceiptTolerancePercent || 0)}%
+                </p>
               </div>
             </div>
             <div className="flex flex-wrap gap-2 shrink-0">

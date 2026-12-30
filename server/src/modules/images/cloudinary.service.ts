@@ -1,29 +1,92 @@
 import { Injectable, Logger } from "@nestjs/common";
 import { v2 as cloudinary } from "cloudinary";
 import { ConfigService } from "@nestjs/config";
+import { promises as fs } from "node:fs";
+import * as path from "node:path";
+import { randomUUID } from "node:crypto";
 
 @Injectable()
 export class CloudinaryService {
   private readonly logger = new Logger(CloudinaryService.name);
+  private readonly configured: boolean;
 
   constructor(private configService: ConfigService) {
-    // Configure Cloudinary
-    cloudinary.config({
-      cloud_name: this.configService.get<string>("CLOUDINARY_CLOUD_NAME"),
-      api_key: this.configService.get<string>("CLOUDINARY_API_KEY"),
-      api_secret: this.configService.get<string>("CLOUDINARY_API_SECRET"),
-    });
+    const cloudName = this.configService.get<string>("CLOUDINARY_CLOUD_NAME");
+    const apiKey = this.configService.get<string>("CLOUDINARY_API_KEY");
+    const apiSecret = this.configService.get<string>("CLOUDINARY_API_SECRET");
+    const isPlaceholder = (v?: string) =>
+      !v || /thay-bang|your[_-]|placeholder/i.test(v);
+    this.configured = !(
+      isPlaceholder(cloudName) ||
+      isPlaceholder(apiKey) ||
+      isPlaceholder(apiSecret)
+    );
+    if (this.configured) {
+      cloudinary.config({
+        cloud_name: cloudName,
+        api_key: apiKey,
+        api_secret: apiSecret,
+      });
+      this.logger.log("✅ Cloudinary configured");
+    } else {
+      this.logger.warn(
+        "Cloudinary chưa cấu hình — ảnh upload sẽ lưu cục bộ tại /uploads (chỉ dùng dev/demo).",
+      );
+    }
+  }
 
-    this.logger.log("✅ Cloudinary configured");
+  /** Thư mục lưu ảnh local khi chưa cấu hình Cloudinary. */
+  getLocalRoot(): string {
+    return (
+      this.configService.get<string>("LOCAL_UPLOAD_DIR") ||
+      path.join(process.cwd(), "uploads")
+    );
+  }
+
+  private publicBaseUrl(): string {
+    const base =
+      this.configService.get<string>("API_PUBLIC_URL") ||
+      `http://localhost:${this.configService.get<string>("PORT") || 3001}`;
+    return base.replace(/\/+$/, "");
+  }
+
+  private async uploadLocal(
+    file: Express.Multer.File,
+    folder: string,
+  ): Promise<{ url: string; publicId: string }> {
+    const mime = String(file.mimetype || "").toLowerCase();
+    const allowed: Record<string, string> = {
+      "image/jpeg": "jpg",
+      "image/jpg": "jpg",
+      "image/png": "png",
+      "image/webp": "webp",
+      "image/gif": "gif",
+      "image/avif": "avif",
+    };
+    const ext = allowed[mime];
+    if (!ext) throw new Error("Chỉ chấp nhận tệp ảnh (jpg, png, webp, gif, avif)");
+    if (file.size > 8 * 1024 * 1024)
+      throw new Error("Ảnh quá lớn (tối đa 8MB)");
+    const safeFolder = String(folder || "misc").replace(/[^a-zA-Z0-9_-]/g, "") || "misc";
+    const dir = path.join(this.getLocalRoot(), safeFolder);
+    await fs.mkdir(dir, { recursive: true });
+    const filename = `${Date.now()}-${randomUUID()}.${ext}`;
+    await fs.writeFile(path.join(dir, filename), file.buffer);
+    const rel = `${safeFolder}/${filename}`;
+    return {
+      url: `${this.publicBaseUrl()}/uploads/${rel}`,
+      publicId: `local:${rel}`,
+    };
   }
 
   /**
-   * Upload single image to Cloudinary
+   * Upload single image to Cloudinary (hoặc lưu local nếu chưa cấu hình).
    */
   async uploadImage(
     file: Express.Multer.File,
     folder: string = "products",
   ): Promise<{ url: string; publicId: string }> {
+    if (!this.configured) return this.uploadLocal(file, folder);
     try {
       return new Promise((resolve, reject) => {
         const uploadStream = cloudinary.uploader.upload_stream(
@@ -81,6 +144,14 @@ export class CloudinaryService {
    * Delete image from Cloudinary
    */
   async deleteImage(publicId: string): Promise<void> {
+    if (publicId?.startsWith("local:")) {
+      const rel = publicId.slice("local:".length);
+      const root = path.resolve(this.getLocalRoot());
+      const target = path.resolve(root, rel);
+      if (!target.startsWith(root + path.sep)) return;
+      await fs.rm(target, { force: true });
+      return;
+    }
     try {
       await cloudinary.uploader.destroy(publicId);
       this.logger.log(`🗑️ Deleted image: ${publicId}`);

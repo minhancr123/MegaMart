@@ -17,7 +17,6 @@ export class LocalStrategy extends PassportStrategy(Strategy) {
       if (!user) {
         throw new UnauthorizedException("Thông tin đăng nhập không hợp lệ");
       }
-      console.log("Strategy test: ", user);
       return user;
     } catch (error) {
       throw new UnauthorizedException("Thông tin đăng nhập không hợp lệ");

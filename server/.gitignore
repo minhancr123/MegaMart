@@ -3,6 +3,9 @@
 /node_modules
 /build
 
+# Local uploaded images (Cloudinary fallback in dev/demo)
+/uploads
+
 # Logs
 logs
 *.log

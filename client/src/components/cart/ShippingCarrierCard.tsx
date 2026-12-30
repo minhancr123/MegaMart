@@ -8,6 +8,7 @@ import { toast } from "sonner";
 import { trackShippingOrder, getShipmentTimeline, type ShippingTracking, type DeliveryProofItem, type ShipmentTimelineEvent } from "@/lib/shippingApi";
 import { shippingStatusBadgeTone, shippingStatusName } from "@/lib/shippingLabels";
 import { formatDate } from "@/lib/utils";
+import { InvoiceActions } from "@/components/InvoiceActions";
 
 interface ShippingCarrierCardProps {
   orderId?: string;
@@ -135,16 +136,8 @@ export const ShippingCarrierCard = ({
           {tracking?.found && (tracking.statusName || tracking.status) && (
             <Badge variant={shippingStatusBadgeTone(tracking.status)}>{tracking.statusName || shippingStatusName(tracking.status)}</Badge>
           )}
-          {canShowInvoice && (
-            <Button
-              variant="outline"
-              size="sm"
-              onClick={() => toast.info("Hóa đơn điện tử đang được xử lý và gửi vào email của bạn.")}
-              className="rounded-xl h-9 px-3.5 text-xs font-semibold border-border gap-1.5 hover:bg-muted"
-            >
-              <span>Hóa đơn điện tử</span>
-              <ExternalLink className="w-3.5 h-3.5" />
-            </Button>
+          {canShowInvoice && orderId && (
+            <InvoiceActions orderId={orderId} />
           )}
         </div>
       </div>

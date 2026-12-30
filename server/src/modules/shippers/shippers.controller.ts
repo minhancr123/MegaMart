@@ -3,6 +3,7 @@ import {
   Controller,
   Get,
   Param,
+  Post,
   Put,
   Request,
   UseGuards,
@@ -33,6 +34,15 @@ export class ShippersController {
   async list(@Request() req: any) {
     this.assertAdmin(req);
     return this.shippersService.listShippers();
+  }
+
+  @Post()
+  @UseGuards(JwtAuthGuard)
+  @ApiBearerAuth()
+  async create(@Body() body: any, @Request() req: any) {
+    this.assertAdmin(req);
+    const data = await this.shippersService.createShipper(body || {});
+    return { success: true, data, message: "Đã tạo tài khoản shipper" };
   }
 
   @Put(":userId/profile")

@@ -24,13 +24,8 @@ export class CreateReviewDto {
   @IsOptional()
   comment?: string;
 
-  @ApiProperty({ required: false, type: [String] })
+  @ApiProperty({ required: false })
   @IsArray()
   @IsOptional()
   images?: string[];
-
-  @ApiProperty({ required: false })
-  @IsString()
-  @IsOptional()
-  userId?: string;
 }

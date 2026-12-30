@@ -10,6 +10,7 @@ import {
   Query,
   UseGuards,
   Req,
+  Res,
 } from "@nestjs/common";
 import { InventoryService } from "./inventory.service";
 import {
@@ -19,6 +20,7 @@ import {
   UpdateSupplierDto,
   UpdateInventoryDto,
   QueryInventoryDto,
+  RecordSupplierPaymentDto,
 } from "./dto/inventory.dto";
 import {
   CreateStockMovementDto,
@@ -129,6 +131,42 @@ export class InventoryController {
     return this.inventoryService.deleteSupplier(id);
   }
 
+  @Get("suppliers/:id/payables")
+  @ApiOperation({ summary: "Công nợ nhà cung cấp + sổ chứng từ (phân trang/lọc)" })
+  async supplierPayables(@Param("id") id: string, @Query() query: any) {
+    return this.inventoryService.getSupplierPayables(id, query || {});
+  }
+
+  @Get("suppliers/:id/payables/export")
+  @ApiOperation({ summary: "Xuất CSV sổ công nợ nhà cung cấp" })
+  async exportSupplierPayables(
+    @Param("id") id: string,
+    @Query() query: any,
+    @Res({ passthrough: true }) res: any,
+  ) {
+    const { filename, csv } = await this.inventoryService.exportSupplierPayablesCsv(
+      id,
+      query || {},
+    );
+    res.setHeader("Content-Type", "text/csv; charset=utf-8");
+    res.setHeader("Content-Disposition", `attachment; filename="${filename}"`);
+    return csv;
+  }
+
+  @Post("suppliers/:id/payables/payments")
+  @ApiOperation({ summary: "Ghi nhận thanh toán công nợ NCC" })
+  async recordSupplierPayment(
+    @Param("id") id: string,
+    @Body() dto: RecordSupplierPaymentDto,
+    @Req() req: any,
+  ) {
+    return this.inventoryService.recordSupplierPayment(
+      id,
+      dto,
+      req.user?.userId || req.user?.sub,
+    );
+  }
+
   // ============== INVENTORY ==============
 
   @Get("stock")
@@ -157,8 +195,14 @@ export class InventoryController {
     @Param("warehouseId") warehouseId: string,
     @Param("variantId") variantId: string,
     @Body() dto: UpdateInventoryDto,
+    @Req() req: any,
   ) {
-    return this.inventoryService.updateInventory(warehouseId, variantId, dto);
+    return this.inventoryService.updateInventory(
+      warehouseId,
+      variantId,
+      dto,
+      req.user.userId,
+    );
   }
 
   // ============== STOCK MOVEMENTS ==============
@@ -194,9 +238,6 @@ export class InventoryController {
     @Body() dto: CreateStockMovementDto,
     @Req() req: any,
   ) {
-    console.log("Request user:", req.user);
-    console.log("User keys:", req.user ? Object.keys(req.user) : "undefined");
-
     if (!req.user) {
       throw new Error("User not authenticated - req.user is undefined");
     }

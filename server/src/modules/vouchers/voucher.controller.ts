@@ -27,6 +27,8 @@ export class VoucherController {
   }
 
   @Post()
+  @UseGuards(JwtAuthGuard, AdminGuard)
+  @ApiBearerAuth("JWT-auth")
   async create(@Body() dto: CreateVoucherDto) {
     const voucher = await this.voucherService.create(dto);
     return { success: true, data: voucher };

@@ -1,0 +1,3 @@
+ALTER TABLE "OrderShipment"
+  ADD COLUMN "codAmount" BIGINT NOT NULL DEFAULT 0,
+  ADD COLUMN "codSettledAmount" BIGINT NOT NULL DEFAULT 0;

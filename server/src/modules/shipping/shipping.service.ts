@@ -1,3 +1,9 @@
+import { BadRequestException } from "@nestjs/common";
+import { OrderStockService } from "../orders/order-stock.service";
+import {
+  getActiveFlashSalePrices,
+  getFlashAwarePrice,
+} from "src/utils/flash-sale-pricing";
 import { ForbiddenException, Injectable, Logger } from "@nestjs/common";
 import { ConfigService } from "@nestjs/config";
 import { PrismaService } from "src/prismaClient/prisma.service";
@@ -85,12 +91,12 @@ export class ShippingService {
   private static readonly MASTER_TTL = 24 * 60 * 60 * 1000;
   private static readonly MAX_INSURANCE_STAGING = 5000000;
 
-  private headers(): Record<string, string> {
+  private headers(shopId?: number): Record<string, string> {
     const h: Record<string, string> = {
       "Content-Type": "application/json",
       Token: this.token,
     };
-    if (this.shopId) h["ShopId"] = this.shopId;
+    if (shopId || this.shopId) h["ShopId"] = String(shopId || this.shopId);
     return h;
   }
 
@@ -127,6 +133,223 @@ export class ShippingService {
     );
   }
 
+  buildParcel(items: Array<{ quantity: number; variant: any }>) {
+    let weight = 0,
+      length = 0,
+      width = 0,
+      height = 0;
+    for (const item of items) {
+      const v = item.variant;
+      if (
+        !Number.isInteger(item.quantity) ||
+        item.quantity <= 0 ||
+        ["weightGrams", "lengthCm", "widthCm", "heightCm"].some(
+          (k) => !Number.isSafeInteger(v[k]) || v[k] <= 0,
+        )
+      )
+        throw new BadRequestException(
+          `SKU ${v?.sku || ""} chưa có thông tin kiện hàng hợp lệ`,
+        );
+      weight += v.weightGrams * item.quantity;
+      length = Math.max(length, v.lengthCm);
+      width = Math.max(width, v.widthCm);
+      height += v.heightCm * item.quantity;
+    }
+    // One stacked parcel. Heavy/oversize baskets need an explicit logistics quote.
+    if (!weight || weight >= 20000 || Math.max(length, width, height) > 150)
+      throw new BadRequestException(
+        "Đơn hàng cần báo giá hàng nặng/cồng kềnh riêng; vui lòng liên hệ bán hàng.",
+      );
+    return { weight, length, width, height };
+  }
+
+  async quoteCart(
+    userId: string,
+    cartId: string,
+    dto: { toDistrictId: number; toWardCode: string },
+  ) {
+    const cart = await this.prisma.cart.findUnique({
+      where: { id: cartId || "" },
+      include: { items: { include: { variant: true } } },
+    });
+    if (!cart || cart.userId !== userId)
+      throw new ForbiddenException("Không có quyền báo giá giỏ hàng");
+    const plan = await new OrderStockService().planWarehouses(
+      this.prisma,
+      cart.items,
+    );
+    return this.quoteShipmentPlan(plan, cart.items, dto);
+  }
+
+  /** Quote fee for every warehouse parcel in a multi-warehouse plan. */
+  async quoteShipmentPlan(
+    plan: {
+      shipments: Array<{
+        warehouseId: string;
+        warehouse: any;
+        items: Array<{ variantId: string; quantity: number }>;
+      }>;
+    },
+    cartItems: Array<{ variantId: string; quantity: number; variant?: any }>,
+    dto: { toDistrictId: number; toWardCode: string },
+  ) {
+    if (
+      !Number.isInteger(Number(dto.toDistrictId)) ||
+      Number(dto.toDistrictId) <= 0 ||
+      !dto.toWardCode
+    ) {
+      throw new BadRequestException("Địa chỉ GHN không hợp lệ");
+    }
+    const variantMap = new Map(cartItems.map((i) => [i.variantId, i.variant]));
+    const flashMap = await getActiveFlashSalePrices(
+      this.prisma,
+      cartItems.map((i) => i.variantId),
+    );
+    const shipments: any[] = [];
+    let totalFee = 0;
+    for (const s of plan.shipments) {
+      const items = s.items.map((i) => ({
+        ...i,
+        variant: variantMap.get(i.variantId),
+      }));
+      const parcel = this.buildParcel(items);
+      const insuranceValue = items.reduce(
+        (n, i) =>
+          n +
+          getFlashAwarePrice(i.variant, flashMap.get(i.variantId)) * i.quantity,
+        0,
+      );
+      const quote = await this.calculateFee({
+        toDistrictId: Number(dto.toDistrictId),
+        toWardCode: String(dto.toWardCode),
+        fromDistrictId: s.warehouse.ghnDistrictId,
+        shopId: s.warehouse.ghnShopId,
+        ...parcel,
+        insuranceValue,
+      });
+      shipments.push({
+        warehouseId: s.warehouseId,
+        parcel,
+        fee: quote.fee,
+        breakdown: quote.breakdown,
+        items: s.items,
+      });
+      totalFee += quote.fee;
+    }
+    return {
+      fee: totalFee,
+      breakdown: { shipments },
+    };
+  }
+
+  /** Create a manual shipping quote request for heavy/oversize or supply-constrained orders. */
+  async requestManualQuote(
+    userId: string,
+    cartId: string,
+    address: any,
+  ) {
+    const cart = await this.prisma.cart.findUnique({
+      where: { id: cartId || "" },
+      include: { items: { include: { variant: true } } },
+    });
+    if (!cart || cart.userId !== userId)
+      throw new ForbiddenException("Không có quyền báo giá giỏ hàng");
+    if (!cart.items.length)
+      throw new BadRequestException("Giỏ hàng trống");
+    const existing = await this.prisma.manualShippingQuote.findFirst({
+      where: { userId, cartId, status: { in: ["PENDING", "APPROVED"] } },
+      orderBy: { createdAt: "desc" },
+    });
+    if (existing) {
+      if (!existing.expiresAt || existing.expiresAt > new Date())
+        return { ...existing, quotedFee: existing.quotedFee == null ? null : Number(existing.quotedFee) };
+    }
+    const quote = await this.prisma.manualShippingQuote.create({
+      data: {
+        userId,
+        cartId,
+        address: (address || {}) as any,
+        items: cart.items.map((i) => ({
+          variantId: i.variantId,
+          sku: i.variant?.sku || null,
+          quantity: i.quantity,
+        })) as any,
+        status: "PENDING",
+        expiresAt: new Date(Date.now() + 7 * 24 * 60 * 60 * 1000),
+      },
+    });
+    return { ...quote, quotedFee: null };
+  }
+
+  async getLatestManualQuote(userId: string, cartId: string) {
+    const quote = await this.prisma.manualShippingQuote.findFirst({
+      where: { userId, cartId, status: { in: ["PENDING", "APPROVED"] } },
+      orderBy: { createdAt: "desc" },
+    });
+    if (!quote) return null;
+    if (quote.expiresAt && quote.expiresAt < new Date()) return null;
+    return {
+      ...quote,
+      quotedFee: quote.quotedFee == null ? null : Number(quote.quotedFee),
+    };
+  }
+
+  async listManualQuotes(status?: string) {
+    const quotes = await this.prisma.manualShippingQuote.findMany({
+      where: status ? { status } : {},
+      include: { user: { select: { id: true, email: true, name: true } } },
+      orderBy: { createdAt: "desc" },
+      take: 100,
+    });
+    return quotes.map((q) => ({
+      ...q,
+      quotedFee: q.quotedFee == null ? null : Number(q.quotedFee),
+    }));
+  }
+
+  async reviewManualQuote(
+    id: string,
+    dto: { action: "approve" | "reject"; fee?: number; note?: string },
+    adminId: string,
+  ) {
+    if (!["approve", "reject"].includes(dto.action))
+      throw new BadRequestException("Thao tác không hợp lệ");
+    return this.prisma.$transaction(async (tx: any) => {
+      await tx.$queryRaw`SELECT "id" FROM "ManualShippingQuote" WHERE "id" = ${id} FOR UPDATE`;
+      const quote = await tx.manualShippingQuote.findUnique({ where: { id } });
+      if (!quote) throw new BadRequestException("Không tìm thấy yêu cầu báo giá");
+      if (quote.status !== "PENDING")
+        throw new BadRequestException("Yêu cầu báo giá đã được xử lý");
+      if (dto.action === "reject") {
+        const rejected = await tx.manualShippingQuote.update({
+          where: { id },
+          data: {
+            status: "REJECTED",
+            note: dto.note?.trim() || null,
+            reviewedBy: adminId,
+            reviewedAt: new Date(),
+          },
+        });
+        return { ...rejected, quotedFee: null };
+      }
+      const fee = Number(dto.fee);
+      if (!Number.isSafeInteger(fee) || fee < 0)
+        throw new BadRequestException("Cần nhập phí vận chuyển hợp lệ");
+      const approved = await tx.manualShippingQuote.update({
+        where: { id },
+        data: {
+          status: "APPROVED",
+          quotedFee: BigInt(fee),
+          note: dto.note?.trim() || null,
+          reviewedBy: adminId,
+          reviewedAt: new Date(),
+          expiresAt: new Date(Date.now() + 24 * 60 * 60 * 1000),
+        },
+      });
+      return { ...approved, quotedFee: Number(approved.quotedFee) };
+    });
+  }
+
   /**
    * Tính phí ship GHN. weight tính bằng gram.
    */
@@ -136,29 +359,51 @@ export class ShippingService {
     weight?: number;
     insuranceValue?: number;
     serviceTypeId?: number;
+    fromDistrictId?: number;
+    shopId?: number;
+    length?: number;
+    width?: number;
+    height?: number;
   }) {
     if (!this.token) throw new Error("Chưa cấu hình GHN");
+    if (
+      !Number.isInteger(Number(dto.toDistrictId)) ||
+      Number(dto.toDistrictId) <= 0 ||
+      !dto.toWardCode
+    )
+      throw new BadRequestException("Địa chỉ GHN không hợp lệ");
     const fromDistrictId = Number(
-      this.configService.get<string>("GHN_FROM_DISTRICT_ID") || 1454,
+      dto.fromDistrictId ||
+        this.configService.get<string>("GHN_FROM_DISTRICT_ID") ||
+        1454,
     );
     const insurance = Math.min(
       Math.max(0, Number(dto.insuranceValue || 0)),
       ShippingService.MAX_INSURANCE_STAGING,
     );
-    const body = await this.ghnPost("/shiip/public-api/v2/shipping-order/fee", {
-      from_district_id: fromDistrictId,
-      to_district_id: Number(dto.toDistrictId),
-      to_ward_code: String(dto.toWardCode),
-      service_type_id: Number(dto.serviceTypeId || 2),
-      weight: Math.max(50, Math.round(Number(dto.weight || 500))),
-      insurance_value: insurance,
-    });
+    const body = await this.ghnPost(
+      "/shiip/public-api/v2/shipping-order/fee",
+      {
+        from_district_id: fromDistrictId,
+        to_district_id: Number(dto.toDistrictId),
+        to_ward_code: String(dto.toWardCode),
+        service_type_id: Number(dto.serviceTypeId || 2),
+        weight: dto.weight,
+        length: dto.length,
+        width: dto.width,
+        height: dto.height,
+        insurance_value: insurance,
+      },
+      dto.shopId,
+    );
     if (!body || body.code !== 200 || body.data == null) {
       throw new Error(
         body?.message || "GHN không tính được phí cho địa chỉ này",
       );
     }
-    const total = Number(body.data.total ?? body.data.service_fee ?? 0);
+    const total = Number(body.data.total);
+    if (!Number.isSafeInteger(total) || total <= 0)
+      throw new Error("GHN trả cước không hợp lệ");
     return {
       fee: total,
       breakdown: {
@@ -172,10 +417,11 @@ export class ShippingService {
   private async ghnPost(
     path: string,
     payload: Record<string, unknown>,
+    shopId?: number,
   ): Promise<any> {
     const res = await fetch(`${this.baseUrl}${path}`, {
       method: "POST",
-      headers: this.headers(),
+      headers: this.headers(shopId),
       body: JSON.stringify(payload),
       signal: AbortSignal.timeout(8000),
     });
@@ -232,7 +478,17 @@ export class ShippingService {
     order: {
       id: string;
       code: string;
+      clientCode?: string;
+      codAmountOverride?: number;
       total: number | bigint;
+      parcel?: {
+        weight: number;
+        length: number;
+        width: number;
+        height: number;
+      };
+      fromDistrictId?: number;
+      shopId?: number;
       shippingAddress: any;
       payments: Array<{
         provider: string;
@@ -257,24 +513,47 @@ export class ShippingService {
       );
     }
 
-    const codAmount = (order.payments || []).reduce((sum, p) => {
-      const provider = String(p.provider || "").toUpperCase();
-      const status = String(p.status || "").toUpperCase();
-      if (["COD", "OTHER"].includes(provider) && status !== "PAID") {
-        return sum + Number(p.amount || 0);
-      }
-      return sum;
-    }, 0);
-    const itemCount = order.items.reduce(
-      (s, i) => s + Number(i.quantity || 0),
-      0,
+    const codAmount =
+      order.codAmountOverride !== undefined
+        ? Math.max(0, Math.round(Number(order.codAmountOverride)))
+        : (order.payments || []).reduce((sum, p) => {
+            const provider = String(p.provider || "").toUpperCase();
+            const status = String(p.status || "").toUpperCase();
+            if (["COD", "OTHER"].includes(provider) && status !== "PAID") {
+              return sum + Number(p.amount || 0);
+            }
+            return sum;
+          }, 0);
+    const parcel = order.parcel;
+    if (!parcel || !order.fromDistrictId || !order.shopId)
+      throw new BadRequestException(
+        "Đơn cũ chưa có báo giá kiện hàng và kho xuất. Cần báo giá lại trước khi tạo vận đơn.",
+      );
+    if (opts.weight && opts.weight !== parcel.weight)
+      throw new BadRequestException(
+        "Đổi trọng lượng cần báo giá lại trước khi tạo vận đơn.",
+      );
+    const weight = parcel.weight;
+    const insuranceValue = Math.min(
+      Math.max(0, Math.round(Number(order.total))),
+      ShippingService.MAX_INSURANCE_STAGING,
     );
-    const weight = Math.min(
-      20000,
-      Math.max(300, Math.round(Number(opts.weight || 0)) || itemCount * 500),
-    );
+    // Quote from the same origin/shop and measured parcel before creating the
+    // GHN order. Never persist 0 or a default-origin fee as the real shipping cost.
+    const fee = await this.calculateFee({
+      toDistrictId,
+      toWardCode,
+      weight,
+      insuranceValue,
+      fromDistrictId: order.fromDistrictId,
+      shopId: order.shopId,
+      length: parcel.length,
+      width: parcel.width,
+      height: parcel.height,
+    });
+    const sourceCode = order.clientCode || order.code;
     const clientCode =
-      order.code.length > 50 ? order.code.slice(0, 50) : order.code;
+      sourceCode.length > 50 ? sourceCode.slice(0, 50) : sourceCode;
 
     const body = await this.ghnPost(
       "/shiip/public-api/v2/shipping-order/create",
@@ -290,38 +569,34 @@ export class ShippingService {
         to_ward_code: toWardCode,
         cod_amount: codAmount,
         weight,
-        length: 20,
-        width: 15,
-        height: 10,
+        length: parcel.length,
+        width: parcel.width,
+        height: parcel.height,
+        from_district_id: order.fromDistrictId,
         service_type_id: 2,
         client_order_code: clientCode,
-        insurance_value: Math.min(
-          Math.max(0, Math.round(Number(order.total))),
-          ShippingService.MAX_INSURANCE_STAGING,
-        ),
+        insurance_value: insuranceValue,
         note: opts.note ? String(opts.note).slice(0, 200) : undefined,
         content: `Don hang ${order.code} - MegaMart`,
         items: order.items.slice(0, 20).map((i) => ({
           name: String(i.variant?.product?.name || "San pham").slice(0, 100),
           quantity: Number(i.quantity),
           price: Math.max(0, Math.round(Number(i.price || 0))),
-          weight: 500,
+          weight: Math.ceil(
+            weight /
+              Math.max(
+                1,
+                order.items.reduce((n, item) => n + item.quantity, 0),
+              ),
+          ),
         })),
       },
+      order.shopId,
     );
 
     if (!body || body.code !== 200 || !body.data?.order_code) {
       throw new Error(this.ghnErrorMessage(body, "GHN từ chối tạo đơn"));
     }
-    const fee = await this.calculateFee({
-      toDistrictId,
-      toWardCode,
-      weight,
-      insuranceValue: Math.min(
-        Math.max(0, Math.round(Number(order.total))),
-        ShippingService.MAX_INSURANCE_STAGING,
-      ),
-    }).catch(() => ({ fee: 0, breakdown: {} }));
 
     return {
       orderCode: body.data.order_code as string,

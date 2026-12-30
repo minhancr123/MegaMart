@@ -46,7 +46,7 @@ export class OrderHoldTimeoutService {
         createdAt: { lt: olderThan, gte: youngerThan },
         payments: {
           some: {
-            status: PaymentStatus.PENDING,
+            status: { in: [PaymentStatus.PENDING, PaymentStatus.FAILED] },
             provider: { in: ["VNPAY", "MOMO", "STRIPE", "BANK_TRANSFER"] },
           },
         },
@@ -73,7 +73,7 @@ export class OrderHoldTimeoutService {
         createdAt: { lt: cutoff },
         payments: {
           some: {
-            status: PaymentStatus.PENDING,
+            status: { in: [PaymentStatus.PENDING, PaymentStatus.FAILED] },
             provider: { in: ["VNPAY", "MOMO", "STRIPE", "BANK_TRANSFER"] },
           },
         },

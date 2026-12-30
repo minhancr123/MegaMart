@@ -65,6 +65,15 @@ export class CreatePurchaseOrderDto {
   @IsString()
   notes?: string;
 
+  @ApiPropertyOptional({
+    description: "Dung sai nhận dư (%) so với số lượng đặt",
+    default: 0,
+  })
+  @IsOptional()
+  @IsNumber()
+  @Min(0)
+  overReceiptTolerancePercent?: number;
+
   @ApiProperty({
     type: [PurchaseOrderItemDto],
     description: "Danh sách mặt hàng đặt",

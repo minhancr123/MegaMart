@@ -3,6 +3,8 @@ import { PrismaModule } from "src/prismaClient/prisma.module";
 import { WalletModule } from "../wallet/wallet.module";
 import { WalletRefundProvider } from "./providers/wallet-refund.provider";
 import { SepayRefundProvider } from "./providers/sepay-refund.provider";
+import { VnpayRefundProvider } from "./providers/vnpay-refund.provider";
+import { MomoRefundProvider } from "./providers/momo-refund.provider";
 import { ManualRefundProvider } from "./providers/manual-refund.provider";
 import { RefundRouterService } from "./refund-router.service";
 
@@ -11,6 +13,8 @@ import { RefundRouterService } from "./refund-router.service";
   providers: [
     WalletRefundProvider,
     SepayRefundProvider,
+    VnpayRefundProvider,
+    MomoRefundProvider,
     ManualRefundProvider,
     RefundRouterService,
   ],
@@ -18,6 +22,8 @@ import { RefundRouterService } from "./refund-router.service";
     RefundRouterService,
     WalletRefundProvider,
     SepayRefundProvider,
+    VnpayRefundProvider,
+    MomoRefundProvider,
     ManualRefundProvider,
   ],
 })

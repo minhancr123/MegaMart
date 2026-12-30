@@ -34,6 +34,7 @@ import { OrderResponseDto } from "./dto/order-response.dto";
 import { JwtAuthGuard } from "src/guards/jwt-auth.guard";
 import { PaymentService } from "../payment/payment.service";
 import { CloudinaryService } from "../images/cloudinary.service";
+import { EInvoiceService } from "./einvoice.service";
 
 @ApiTags("orders")
 @Controller("orders")
@@ -43,6 +44,7 @@ export class OrdersController {
     private readonly ordersService: OrdersService,
     private readonly paymentService: PaymentService,
     private readonly cloudinary: CloudinaryService,
+    private readonly eInvoiceService: EInvoiceService,
   ) {}
 
   @Post()
@@ -54,7 +56,7 @@ export class OrdersController {
   })
   async createOrder(@Body() createOrderDto: CreateOrderDto, @Request() req) {
     try {
-      const userId = req.user?.userId || req.user?.sub || createOrderDto.userId;
+      const userId = req.user?.userId || req.user?.sub;
       const order = await this.ordersService.createOrder(
         createOrderDto,
         userId,
@@ -186,9 +188,10 @@ export class OrdersController {
     description: "Order retrieved successfully",
     type: OrderResponseDto,
   })
-  async getOrderByCode(@Param("code") code: string) {
+  async getOrderByCode(@Param("code") code: string, @Request() req) {
     try {
-      const order = await this.ordersService.getOrderByCode(code);
+      const found = await this.ordersService.getOrderByCode(code);
+      const order = await this.assertOrderAccess(found.id, req);
       return {
         success: true,
         data: order,
@@ -216,6 +219,40 @@ export class OrdersController {
   async getDeliveryQueue(@Request() req) {
     const data = await this.ordersService.getDeliveryQueue(req.user);
     return { success: true, data };
+  }
+
+  @Get(":id/invoice")
+  @ApiOperation({ summary: "Chứng từ/hóa đơn bán hàng nội bộ của đơn" })
+  async invoice(@Param("id") id: string, @Request() req) {
+    try {
+      await this.assertOrderAccess(id, req);
+      const data = await this.ordersService.getOrderInvoice(id);
+      return { success: true, data };
+    } catch (error) {
+      if (error instanceof HttpException) throw error;
+      throw new HttpException(
+        { success: false, message: (error as Error).message },
+        HttpStatus.BAD_REQUEST,
+      );
+    }
+  }
+
+  @Get("serial/:serial")
+  @ApiOperation({ summary: "Tra cứu bảo hành theo serial (chủ đơn/admin)" })
+  async serialWarranty(@Param("serial") serial: string, @Request() req) {
+    try {
+      const data = await this.ordersService.lookupSerialWarranty(serial, {
+        userId: req.user?.userId || req.user?.sub || req.user?.id,
+        role: req.user?.role,
+      });
+      return { success: true, data };
+    } catch (error) {
+      if (error instanceof HttpException) throw error;
+      throw new HttpException(
+        { success: false, message: (error as Error).message },
+        HttpStatus.BAD_REQUEST,
+      );
+    }
   }
 
   @UseGuards(JwtAuthGuard)
@@ -345,6 +382,34 @@ export class OrdersController {
         {
           success: false,
           message: (error as Error).message || "Lỗi khi bàn giao shipper",
+        },
+        HttpStatus.BAD_REQUEST,
+      );
+    }
+  }
+
+  @Post(":id/assign-shipper")
+  @Roles(UserRole.ADMIN)
+  @ApiBearerAuth()
+  @ApiOperation({ summary: "Phân công shipper cụ thể cho đơn (admin)" })
+  async assignShipper(
+    @Param("id") id: string,
+    @Body() body: { shipperId?: string },
+    @Request() req,
+  ) {
+    try {
+      const order = await this.ordersService.assignShipper(
+        id,
+        String(body?.shipperId || ""),
+        req.user?.userId || req.user?.sub,
+      );
+      return { success: true, data: order, message: "Đã phân công shipper" };
+    } catch (error) {
+      if (error instanceof HttpException) throw error;
+      throw new HttpException(
+        {
+          success: false,
+          message: (error as Error).message || "Lỗi khi phân công shipper",
         },
         HttpStatus.BAD_REQUEST,
       );
@@ -562,6 +627,200 @@ export class OrdersController {
     }
   }
 
+  @Post(":id/shipments/:shipmentId/cancel")
+  @Roles(UserRole.ADMIN)
+  @ApiOperation({ summary: "Hủy một kiện của đơn nhiều kho (admin)" })
+  async cancelShipment(
+    @Param("id") id: string,
+    @Param("shipmentId") shipmentId: string,
+    @Request() req,
+  ) {
+    const data = await this.ordersService.cancelShipment(
+      id,
+      shipmentId,
+      req.user?.userId || req.user?.sub,
+    );
+    return { success: true, data, message: "Đã hủy kiện hàng" };
+  }
+
+  @Post(":id/stock-allocation")
+  @Roles(UserRole.ADMIN)
+  allocateLegacy(
+    @Param("id") id: string,
+    @Body() body: { warehouseId: string },
+  ) {
+    return this.ordersService.allocateLegacyOrder(id, body.warehouseId);
+  }
+
+  @Post(":id/stock-returns")
+  @Roles(UserRole.ADMIN)
+  receiveReturn(@Param("id") id: string, @Body() body: any, @Request() req) {
+    return this.ordersService.receiveReturn(id, body, req.user.userId);
+  }
+
+  @Post(":id/einvoice/issue")
+  @Roles(UserRole.ADMIN)
+  @ApiBearerAuth()
+  @ApiOperation({ summary: "Phát hành hóa đơn điện tử cho đơn (admin)" })
+  async issueEInvoice(@Param("id") id: string, @Request() req) {
+    try {
+      const data = await this.eInvoiceService.issue(
+        id,
+        req.user?.userId || req.user?.sub,
+      );
+      return { success: true, data, message: "Đã phát hành hóa đơn điện tử" };
+    } catch (error) {
+      if (error instanceof HttpException) throw error;
+      throw new HttpException(
+        {
+          success: false,
+          message: (error as Error).message || "Lỗi phát hành hóa đơn điện tử",
+        },
+        HttpStatus.BAD_REQUEST,
+      );
+    }
+  }
+
+  @Get(":id/einvoice")
+  @ApiBearerAuth()
+  @ApiOperation({ summary: "Xem/xác minh hóa đơn điện tử của đơn" })
+  async getEInvoice(@Param("id") id: string, @Request() req) {
+    try {
+      await this.assertOrderAccess(id, req);
+      const data = await this.eInvoiceService.getForOrder(id);
+      if (!data)
+        throw new HttpException(
+          "Đơn chưa phát hành hóa đơn điện tử",
+          HttpStatus.NOT_FOUND,
+        );
+      return { success: true, data };
+    } catch (error) {
+      if (error instanceof HttpException) throw error;
+      throw new HttpException(
+        {
+          success: false,
+          message: (error as Error).message || "Lỗi lấy hóa đơn điện tử",
+        },
+        HttpStatus.BAD_REQUEST,
+      );
+    }
+  }
+
+  @Post(":id/exchanges")
+  @Roles(UserRole.USER, UserRole.ADMIN)
+  @ApiBearerAuth()
+  @ApiOperation({ summary: "Tạo yêu cầu đổi hàng liên kết đơn gốc" })
+  async createExchange(
+    @Param("id") id: string,
+    @Body()
+    body: {
+      reason: string;
+      note?: string;
+      returnItems: Array<{ variantId: string; quantity: number }>;
+      replacementItems: Array<{ variantId: string; quantity: number }>;
+      idempotencyKey?: string;
+    },
+    @Request() req,
+  ) {
+    try {
+      await this.assertOrderAccess(id, req);
+      const data = await this.ordersService.createExchangeRequest(
+        id,
+        body || ({} as any),
+        req.user?.userId || req.user?.sub,
+      );
+      return { success: true, data, message: "Đã tạo yêu cầu đổi hàng" };
+    } catch (error) {
+      if (error instanceof HttpException) throw error;
+      throw new HttpException(
+        { success: false, message: (error as Error).message || "Lỗi tạo đổi hàng" },
+        HttpStatus.BAD_REQUEST,
+      );
+    }
+  }
+
+  @Get(":id/exchanges")
+  @ApiBearerAuth()
+  @ApiOperation({ summary: "Danh sách đổi hàng hai chiều của đơn" })
+  async listOrderExchanges(@Param("id") id: string, @Request() req) {
+    await this.assertOrderAccess(id, req);
+    return {
+      success: true,
+      data: await this.ordersService.listExchangesForOrder(id),
+    };
+  }
+
+  @Get("exchanges/admin/list")
+  @Roles(UserRole.ADMIN)
+  @ApiBearerAuth()
+  @ApiOperation({ summary: "Danh sách yêu cầu đổi hàng (admin)" })
+  async listExchanges(@Query("status") status?: string) {
+    return {
+      success: true,
+      data: await this.ordersService.listExchanges(status),
+    };
+  }
+
+  @Post("exchanges/:exchangeId/review")
+  @Roles(UserRole.ADMIN)
+  @ApiBearerAuth()
+  @ApiOperation({ summary: "Duyệt/từ chối đổi hàng và tạo đơn thay thế" })
+  async reviewExchange(
+    @Param("exchangeId") exchangeId: string,
+    @Body() body: { action: "approve" | "reject"; note?: string },
+    @Request() req,
+  ) {
+    try {
+      const data = await this.ordersService.reviewExchange(
+        exchangeId,
+        body || ({} as any),
+        req.user?.userId || req.user?.sub,
+      );
+      return { success: true, data, message: "Đã cập nhật yêu cầu đổi hàng" };
+    } catch (error) {
+      if (error instanceof HttpException) throw error;
+      throw new HttpException(
+        { success: false, message: (error as Error).message || "Lỗi duyệt đổi hàng" },
+        HttpStatus.BAD_REQUEST,
+      );
+    }
+  }
+
+  @Post("exchanges/:exchangeId/receive")
+  @Roles(UserRole.ADMIN)
+  @ApiBearerAuth()
+  @ApiOperation({ summary: "Nhận hàng đổi trả theo phân bổ kho" })
+  async receiveExchange(
+    @Param("exchangeId") exchangeId: string,
+    @Body()
+    body: {
+      allocations: Array<{
+        allocationId: string;
+        quantity: number;
+        disposition: "SELLABLE" | "DAMAGED";
+        serials?: string[];
+      }>;
+      note?: string;
+      idempotencyKey: string;
+    },
+    @Request() req,
+  ) {
+    try {
+      const data = await this.ordersService.receiveExchange(
+        exchangeId,
+        body || ({} as any),
+        req.user?.userId || req.user?.sub,
+      );
+      return { success: true, data, message: "Đã nhận hàng đổi trả" };
+    } catch (error) {
+      if (error instanceof HttpException) throw error;
+      throw new HttpException(
+        { success: false, message: (error as Error).message || "Lỗi nhận hàng đổi trả" },
+        HttpStatus.BAD_REQUEST,
+      );
+    }
+  }
+
   @Post(":id/refund-requests")
   @Roles(UserRole.USER, UserRole.ADMIN)
   @ApiBearerAuth()
@@ -633,7 +892,9 @@ export class OrdersController {
 
   @Post(":id/confirm-receipt")
   @ApiBearerAuth()
-  @ApiOperation({ summary: "Khách xác nhận đã nhận hàng (DELIVERED -> COMPLETED)" })
+  @ApiOperation({
+    summary: "Khách xác nhận đã nhận hàng (DELIVERED -> COMPLETED)",
+  })
   async confirmReceipt(@Param("id") id: string, @Request() req) {
     try {
       const userId = req.user?.userId || req.user?.sub;

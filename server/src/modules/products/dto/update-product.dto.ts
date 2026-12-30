@@ -3,6 +3,7 @@ import {
   IsOptional,
   IsString,
   IsNumber,
+  IsInt,
   Min,
   IsArray,
   ValidateNested,
@@ -40,6 +41,32 @@ export class UpdateProductImageDto {
 }
 
 export class UpdateVariantDto {
+  @IsOptional()
+  @IsInt()
+  @Min(1)
+  weightGrams?: number;
+  @IsOptional()
+  @IsInt()
+  @Min(1)
+  lengthCm?: number;
+  @IsOptional()
+  @IsInt()
+  @Min(1)
+  widthCm?: number;
+  @IsOptional()
+  @IsInt()
+  @Min(1)
+  heightCm?: number;
+  @ApiProperty({ required: false, description: "Variant must have serials to sell" })
+  @IsOptional()
+  @IsBoolean()
+  serialRequired?: boolean;
+  @ApiProperty({ required: false, description: "Warranty months (0/null = none)" })
+  @IsOptional()
+  @IsInt()
+  @Min(0)
+  warrantyMonths?: number;
+
   @ApiProperty({ required: false })
   @IsOptional()
   @IsString()
@@ -96,6 +123,12 @@ export class UpdateProductDto {
   @IsOptional()
   @IsString()
   categoryId?: string;
+
+  @ApiProperty({ required: false, description: "VAT percent (0-100)" })
+  @IsOptional()
+  @IsNumber()
+  @Min(0)
+  taxRate?: number;
 
   @ApiProperty({
     required: false,

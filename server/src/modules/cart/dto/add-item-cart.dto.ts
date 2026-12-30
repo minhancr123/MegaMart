@@ -4,17 +4,19 @@ import {
   IsString,
   IsOptional,
   IsNumber,
+  IsInt,
   Min,
 } from "class-validator";
 
 export class AddItemToCartDto {
   @ApiProperty({
-    description: "User ID của người dùng",
+    description: "User ID của người dùng (không bắt buộc; server lấy từ JWT)",
     example: "user_id_123",
+    required: false,
   })
-  @IsNotEmpty()
+  @IsOptional()
   @IsString()
-  userId: string;
+  userId?: string;
 
   @ApiProperty({
     description: "Variant ID của sản phẩm",
@@ -30,7 +32,7 @@ export class AddItemToCartDto {
     required: false,
   })
   @IsNotEmpty()
-  @IsNumber()
+  @IsInt()
   @Min(1)
   quantity?: number;
 }

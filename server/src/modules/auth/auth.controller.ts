@@ -3,18 +3,13 @@ import {
   Get,
   Post,
   Body,
-  Patch,
-  Param,
-  Delete,
+  UseGuards,
   HttpException,
   HttpStatus,
-  UseGuards,
   Request,
   Res,
 } from "@nestjs/common";
 import { AuthService } from "./auth.service";
-import { CreateAuthDto } from "./dto/create-auth.dto";
-import { UpdateAuthDto } from "./dto/update-auth.dto";
 import { ApiBody, ApiOperation, ApiTags } from "@nestjs/swagger";
 import { CreateUserDto } from "../users/dto/user.dto";
 import { UsersService } from "../users/users.service";
@@ -30,16 +25,6 @@ export class AuthController {
     private userService: UsersService,
   ) {}
 
-  @Post()
-  create(@Body() createAuthDto: CreateAuthDto) {
-    return this.authService.create(createAuthDto);
-  }
-
-  @Get()
-  findAll() {
-    return this.authService.findAll();
-  }
-
   @UseGuards(LocalAuthGuard)
   @Post("signin")
   @ApiOperation({ summary: "Signin an existing user" })
@@ -52,7 +37,6 @@ export class AuthController {
   async signIn(@Request() req, @Res({ passthrough: true }) res: Response) {
     // User đã được validate trong LocalStrategy và được gán vào req.user
     try {
-      console.log("req.body: ", req.body);
       const { accessToken, user } = await this.authService.signIn(req.user);
       res.cookie("token", accessToken, {
         httpOnly: true,
@@ -151,20 +135,5 @@ export class AuthController {
       message: "Lấy thông tin người dùng thành công",
       user: result,
     };
-  }
-
-  @Get(":id")
-  findOne(@Param("id") id: string) {
-    return this.authService.findOne(+id);
-  }
-
-  @Patch(":id")
-  update(@Param("id") id: string, @Body() updateAuthDto: UpdateAuthDto) {
-    return this.authService.update(+id, updateAuthDto);
-  }
-
-  @Delete(":id")
-  remove(@Param("id") id: string) {
-    return this.authService.remove(+id);
   }
 }

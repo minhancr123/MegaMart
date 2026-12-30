@@ -1,5 +1,6 @@
 "use client";
 import { useState, useEffect, useCallback } from "react";
+import Link from "next/link";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -436,6 +437,9 @@ export default function SuppliersPage() {
                     </TableCell>
                     <TableCell className="text-right">
                       <div className="flex justify-end gap-2">
+                        <Link href={`/admin/inventory/suppliers/${supplier.id}/payables`}>
+                          <Button variant="outline" size="sm">Công nợ</Button>
+                        </Link>
                         <Button
                           variant="ghost"
                           size="icon"

@@ -45,35 +45,25 @@ axiosClient.interceptors.request.use((config) => {
 
 // Response interceptor
 axiosClient.interceptors.response.use((response) => {
-    console.log("API Response:", response);
-    console.log("Response data:", response.data);
-    console.log("Response data type:", typeof response.data, Array.isArray(response.data) ? 'Array' : '');
-    console.log("Response URL:", response.config.url);
-
     const root = response?.data;
 
     // If root is already an array, just return the response as-is
     // so that callers get response.data = [...]
     if (Array.isArray(root)) {
-        console.log("Direct array response detected, returning response as-is");
         return response;
     }
 
     const nested = root?.data;
-    console.log("Nested data:", nested, "Is array:", Array.isArray(nested));
 
     // Prefer explicit success flags when available, otherwise treat 2xx as success.
     const successFlag = (nested && typeof nested.success !== 'undefined') ? nested.success
         : (typeof root?.success !== 'undefined') ? root.success
             : (response.status >= 200 && response.status < 300);
 
-    console.log("Success flag:", successFlag);
-
     if (successFlag) {
         // If the server wrapped the useful payload under `data`, return that.
         // But if there is `meta` (pagination), we likely need the whole object
         const result = (nested && !root.meta) ? nested : root;
-        console.log("Returning result:", result, "Type:", typeof result, "Is array:", Array.isArray(result));
         return result;
     }
 

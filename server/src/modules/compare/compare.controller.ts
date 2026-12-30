@@ -1,30 +1,45 @@
-import { Body, Controller, Delete, Get, Post, Query } from "@nestjs/common";
-import { ApiTags } from "@nestjs/swagger";
+import {
+  Body,
+  Controller,
+  Delete,
+  Get,
+  Post,
+  Query,
+  Req,
+  UseGuards,
+} from "@nestjs/common";
+import { ApiBearerAuth, ApiTags } from "@nestjs/swagger";
 import { CompareService } from "./compare.service";
+import { JwtAuthGuard } from "src/guards/jwt-auth.guard";
 
 @ApiTags("compare")
+@ApiBearerAuth("JWT-auth")
 @Controller("compare")
+@UseGuards(JwtAuthGuard)
 export class CompareController {
   constructor(private readonly compareService: CompareService) {}
 
   @Get()
-  async list(@Query("userId") userId: string) {
-    const items = await this.compareService.list(userId);
+  async list(@Req() req: any) {
+    const items = await this.compareService.list(req.user.userId);
     return { success: true, data: items };
   }
 
   @Post()
-  async add(@Body() body: { userId: string; productId: string }) {
-    const item = await this.compareService.add(body.userId, body.productId);
+  async add(@Body() body: { productId: string }, @Req() req: any) {
+    const item = await this.compareService.add(
+      req.user.userId,
+      body.productId,
+    );
     return { success: true, data: item };
   }
 
   @Delete()
-  async remove(
-    @Query("userId") userId: string,
-    @Query("productId") productId: string,
-  ) {
-    const result = await this.compareService.remove(userId, productId);
+  async remove(@Query("productId") productId: string, @Req() req: any) {
+    const result = await this.compareService.remove(
+      req.user.userId,
+      productId,
+    );
     return { success: true, data: result };
   }
 }

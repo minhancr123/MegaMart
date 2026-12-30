@@ -10,8 +10,9 @@ import { CreateReviewDto } from "./dto/create-review.dto";
 export class ReviewService {
   constructor(private readonly prisma: PrismaService) {}
 
-  async create(dto: CreateReviewDto) {
-    const { userId, productId, rating, comment, images } = dto;
+  async create(dto: CreateReviewDto, actorUserId?: string) {
+    const { productId, rating, comment, images } = dto;
+    const userId = actorUserId;
 
     if (!userId)
       throw new BadRequestException("Bạn cần đăng nhập để đánh giá sản phẩm");
@@ -22,24 +23,22 @@ export class ReviewService {
     if (!product) throw new NotFoundException("Sản phẩm không tồn tại");
 
     // User phải mua hàng này trước khi đánh giá.
-    if (userId) {
-      const hasPurchased = await this.prisma.order.findFirst({
-        where: {
-          userId,
-          items: {
-            some: {
-              variant: {
-                productId,
-              },
+    const hasPurchased = await this.prisma.order.findFirst({
+      where: {
+        userId,
+        items: {
+          some: {
+            variant: {
+              productId,
             },
           },
         },
-      });
-      if (!hasPurchased) {
-        throw new BadRequestException(
-          "Bạn cần mua sản phẩm này trước khi đánh giá",
-        );
-      }
+      },
+    });
+    if (!hasPurchased) {
+      throw new BadRequestException(
+        "Bạn cần mua sản phẩm này trước khi đánh giá",
+      );
     }
 
     const review = await this.prisma.review.create({
@@ -61,7 +60,7 @@ export class ReviewService {
       where: { productId, approved: true },
       orderBy: { createdAt: "desc" },
       include: {
-        user: { select: { id: true, name: true, email: true } },
+        user: { select: { id: true, name: true, avatarUrl: true } },
       },
     });
 

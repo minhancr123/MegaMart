@@ -6,7 +6,7 @@ export const fetchReviewsByProduct = async (productId: string) => {
   return data;
 };
 
-export const createReview = async (payload: { productId: string; rating: number; comment?: string; images?: string[]; userId?: string }) => {
+export const createReview = async (payload: { productId: string; rating: number; comment?: string; images?: string[] }) => {
   const res = await axiosClient.post(`/reviews`, payload);
   const data = (res as any)?.data || res;
   return data;

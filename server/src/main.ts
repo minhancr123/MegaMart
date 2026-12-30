@@ -1,9 +1,11 @@
 import { NestFactory } from "@nestjs/core";
+import { join } from "node:path";
 import { SwaggerModule, DocumentBuilder } from "@nestjs/swagger";
 import { ValidationPipe } from "@nestjs/common";
 import helmet from "helmet";
 import { AppModule } from "./app.module";
 import { GlobalExceptionFilter } from "./filters/global-exception.filter";
+import type { NestExpressApplication } from "@nestjs/platform-express";
 
 // Cho phép JSON.stringify tự động tuần tự hóa BigInt (Prisma price, v.v.)
 (BigInt.prototype as any).toJSON = function () {
@@ -12,11 +14,21 @@ import { GlobalExceptionFilter } from "./filters/global-exception.filter";
 };
 
 async function bootstrap() {
-  const app = await NestFactory.create(AppModule);
+  const app = await NestFactory.create<NestExpressApplication>(AppModule, {
+    rawBody: true,
+  });
   app.enableShutdownHooks();
+  // Behind nginx/reverse proxy, trust one hop so throttling sees real client IPs.
+  app.set("trust proxy", 1);
 
   // Set global API prefix
   app.setGlobalPrefix("api");
+
+  // Phục vụ ảnh upload cục bộ (fallback khi chưa cấu hình Cloudinary)
+  app.useStaticAssets(
+    process.env.LOCAL_UPLOAD_DIR || join(process.cwd(), "uploads"),
+    { prefix: "/uploads/" },
+  );
 
   // ============ SECURITY CONFIGURATIONS ============
 

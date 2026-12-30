@@ -1,5 +1,9 @@
+import { JwtAuthGuard } from "src/guards/jwt-auth.guard";
 import {
   Controller,
+  UseGuards,
+  Req,
+  ForbiddenException,
   Get,
   Post,
   Body,
@@ -17,6 +21,7 @@ import { ApiTags, ApiOperation, ApiResponse, ApiParam } from "@nestjs/swagger";
 
 @ApiTags("cart")
 @Controller("cart")
+@UseGuards(JwtAuthGuard)
 export class CartController {
   constructor(private readonly cartService: CartService) {}
 
@@ -25,14 +30,17 @@ export class CartController {
   @ApiParam({ name: "id", description: "User ID" })
   @ApiResponse({ status: 200, description: "Cart retrieved successfully" })
   @ApiResponse({ status: 404, description: "Cart not found" })
-  async getCartByUserId(@Param("id") id: string) {
+  async getCartByUserId(@Param("id") id: string, @Req() req: any) {
     try {
-      const res = await this.cartService.getCartByUserId(id);
+      if (id !== req.user.userId)
+        throw new ForbiddenException("Không có quyền truy cập giỏ này");
+      const res = await this.cartService.getCartByUserId(req.user.userId);
 
       return {
         data: { data: res, success: true, message: "Lấy giỏ hàng thành công" },
       };
     } catch (error) {
+      if (error instanceof HttpException) throw error;
       throw new HttpException(
         {
           success: false,
@@ -48,10 +56,12 @@ export class CartController {
   @ApiOperation({ summary: "Add item to cart" })
   @ApiResponse({ status: 201, description: "Item added to cart successfully" })
   @ApiResponse({ status: 400, description: "Invalid request" })
-  async addItemToCart(@Body() addItemDto: AddItemToCartDto) {
+  async addItemToCart(@Body() addItemDto: AddItemToCartDto, @Req() req: any) {
     try {
+      if (addItemDto.userId && addItemDto.userId !== req.user.userId)
+        throw new ForbiddenException("Không có quyền truy cập giỏ này");
       const result = await this.cartService.addItemToCart(
-        addItemDto.userId,
+        req.user.userId,
         addItemDto.variantId,
         addItemDto.quantity || 1,
       );
@@ -63,6 +73,7 @@ export class CartController {
         },
       };
     } catch (error) {
+      if (error instanceof HttpException) throw error;
       throw new HttpException(
         {
           success: false,
@@ -82,11 +93,13 @@ export class CartController {
   async updateCartItem(
     @Param("itemId") itemId: string,
     @Body() updateCartDto: UpdateCartDto,
+    @Req() req: any,
   ) {
     try {
       const result = await this.cartService.updateCartItem(
         itemId,
         updateCartDto,
+        req.user.userId,
       );
       return {
         data: {
@@ -96,6 +109,7 @@ export class CartController {
         },
       };
     } catch (error) {
+      if (error instanceof HttpException) throw error;
       throw new HttpException(
         {
           success: false,
@@ -115,9 +129,12 @@ export class CartController {
     description: "Item removed from cart successfully",
   })
   @ApiResponse({ status: 404, description: "Cart item not found" })
-  async removeItemFromCart(@Param("itemId") itemId: string) {
+  async removeItemFromCart(@Param("itemId") itemId: string, @Req() req: any) {
     try {
-      const result = await this.cartService.removeItemFromCart(itemId);
+      const result = await this.cartService.removeItemFromCart(
+        itemId,
+        req.user.userId,
+      );
       return {
         data: {
           success: true,
@@ -126,6 +143,7 @@ export class CartController {
         },
       };
     } catch (error) {
+      if (error instanceof HttpException) throw error;
       throw new HttpException(
         {
           success: false,

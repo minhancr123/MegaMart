@@ -1,3 +1,4 @@
+import { BadRequestException } from "@nestjs/common";
 import { HttpException, HttpStatus, Inject, Injectable } from "@nestjs/common";
 import { CACHE_MANAGER } from "@nestjs/cache-manager";
 import type { Cache } from "cache-manager";
@@ -18,7 +19,7 @@ import {
  * đó về chung một mục để chúng không biến mất khỏi bộ lọc, và findAll hiểu
  * nhãn này để lọc lại được nhóm ảo đó.
  */
-export const OTHER_BRAND = 'other';
+export const OTHER_BRAND = "other";
 
 export interface FindAllProductsParams {
   search?: string;
@@ -67,8 +68,10 @@ export class ProductsService {
     // Client nối nhiều hãng thành một tham số "HP,Samsung,Dell" (axios mã hoá
     // mảng thành brand[]=HP&brand[]=Dell nên server không đọc được), nên phải tách
     // dấu phẩy ra thay vì so khớp cả chuỗi - sẽ ra 0 sản phẩm.
-    const brands = (Array.isArray(params.brand) ? params.brand : [params.brand ?? ''])
-      .flatMap((b) => b.split(','))
+    const brands = (
+      Array.isArray(params.brand) ? params.brand : [params.brand ?? ""]
+    )
+      .flatMap((b) => b.split(","))
       .map((b) => b.trim().toLowerCase())
       .filter((b) => b.length > 0);
 
@@ -80,13 +83,17 @@ export class ProductsService {
     const brandFilter = !brands.length
       ? Prisma.empty
       : Prisma.sql`AND (
-          ${wantsOther
-            ? Prisma.sql`p.brand IS NULL OR btrim(p.brand) = ''`
-            : Prisma.empty}
+          ${
+            wantsOther
+              ? Prisma.sql`p.brand IS NULL OR btrim(p.brand) = ''`
+              : Prisma.empty
+          }
           ${wantsOther && namedBrands.length ? Prisma.sql`OR` : Prisma.empty}
-          ${namedBrands.length
-            ? Prisma.sql`lower(btrim(p.brand)) = ANY(${namedBrands})`
-            : Prisma.empty}
+          ${
+            namedBrands.length
+              ? Prisma.sql`lower(btrim(p.brand)) = ANY(${namedBrands})`
+              : Prisma.empty
+          }
         )`;
     const min =
       Number(params.minPrice) > 0
@@ -491,10 +498,12 @@ export class ProductsService {
       ? [
           ...new Set([
             params.categoryId,
-            ...(await this.prisma.category.findMany({
-              where: { parentId: params.categoryId },
-              select: { id: true },
-            })).map((c) => c.id),
+            ...(
+              await this.prisma.category.findMany({
+                where: { parentId: params.categoryId },
+                select: { id: true },
+              })
+            ).map((c) => c.id),
           ]),
         ]
       : null;
@@ -503,7 +512,9 @@ export class ProductsService {
 
     // btrim ở cả đây lẫn findAll: dữ liệu từ crawler có thể có khoảng trắng
     // thừa quanh tên hãng, nếu chỉ lower() thì " Samsung" không khớp "samsung".
-    const rows = await this.prisma.$queryRaw<{ brand: string; count: bigint }[]>`
+    const rows = await this.prisma.$queryRaw<
+      { brand: string; count: bigint }[]
+    >`
       SELECT
         CASE
           WHEN p.brand IS NULL OR btrim(p.brand) = '' THEN ${OTHER_BRAND}
@@ -530,7 +541,10 @@ export class ProductsService {
     return rows.map((row) => ({ brand: row.brand, count: Number(row.count) }));
   }
 
-  async getProductById(id: string, depth = 0): Promise<ProductResponseDto | null> {
+  async getProductById(
+    id: string,
+    depth = 0,
+  ): Promise<ProductResponseDto | null> {
     const product = await this.prisma.product.findFirst({
       where: {
         id: id,
@@ -567,7 +581,10 @@ export class ProductsService {
       });
       if (redir) {
         if (depth >= 5) return null; // chống vòng lặp redirect
-        const target = await this.getProductById(redir.targetProductId, depth + 1);
+        const target = await this.getProductById(
+          redir.targetProductId,
+          depth + 1,
+        );
         if (target) {
           return {
             ...target,
@@ -600,7 +617,9 @@ export class ProductsService {
     imagesMoved: number;
     reviewsMoved: number;
   }> {
-    const donors = [...new Set((donorIds || []).filter((d) => d && d !== keeperId))];
+    const donors = [
+      ...new Set((donorIds || []).filter((d) => d && d !== keeperId)),
+    ];
     if (donors.length === 0) {
       throw new HttpException(
         { success: false, message: "Danh sách donor rỗng hoặc trùng keeper" },
@@ -665,7 +684,9 @@ export class ProductsService {
         // có ảnh, không ai bị trắng gallery. Còn lại giữ NULL như cũ.
         if (
           (keeper.variants?.length ?? 0) === 1 &&
-          donorRows.every((d) => d.variants?.length === 1 && d.images?.length > 0)
+          donorRows.every(
+            (d) => d.variants?.length === 1 && d.images?.length > 0,
+          )
         ) {
           const keeperNulls: any[] = await (tx as any).productImage.findMany({
             where: { productId: keeperId, variantId: null },
@@ -755,10 +776,15 @@ export class ProductsService {
                   where: { id: rec.id },
                   data: { productId: keeperId },
                 });
-              } else if (Number(rec.score ?? 0) > Number((keep as any).score ?? 0)) {
+              } else if (
+                Number(rec.score ?? 0) > Number((keep as any).score ?? 0)
+              ) {
                 await delegate.update({
                   where: { id: (keep as any).id },
-                  data: { score: rec.score, reason: rec.reason ?? (keep as any).reason },
+                  data: {
+                    score: rec.score,
+                    reason: rec.reason ?? (keep as any).reason,
+                  },
                 });
                 await delegate.delete({ where: { id: rec.id } });
               } else {
@@ -822,7 +848,10 @@ export class ProductsService {
         }
         if (descSet.size > 0) {
           patch.descriptionImages = [
-            ...new Set([...((cur as any)?.descriptionImages ?? []), ...descSet]),
+            ...new Set([
+              ...((cur as any)?.descriptionImages ?? []),
+              ...descSet,
+            ]),
           ];
         }
         if (Object.keys(patch).length > 0) {
@@ -848,6 +877,14 @@ export class ProductsService {
   }
 
   async createProduct(createProductDto: any, userId?: string) {
+    if (
+      (createProductDto.variants || []).some(
+        (v: any) => Number(v.stock || 0) !== 0,
+      )
+    )
+      throw new BadRequestException(
+        "Tạo sản phẩm với tồn 0; nhập hàng bằng nghiệp vụ kho để có sổ tồn.",
+      );
     try {
       // Kiểm tra trùng slug/SKU trước để báo lỗi rõ thay vì 500 của Prisma
       if (createProductDto.slug) {
@@ -901,9 +938,19 @@ export class ProductsService {
           descriptionImages: createProductDto.descriptionImages || [],
           brand: createProductDto.brand,
           categoryId: createProductDto.categoryId,
+          taxRate: createProductDto.taxRate ?? null,
           variants: {
             create: createProductDto.variants.map((variant: any) => ({
               sku: variant.sku,
+              weightGrams: variant.weightGrams,
+              lengthCm: variant.lengthCm,
+              widthCm: variant.widthCm,
+              heightCm: variant.heightCm,
+              serialRequired: Boolean(variant.serialRequired),
+              warrantyMonths:
+                variant.warrantyMonths == null
+                  ? null
+                  : Number(variant.warrantyMonths),
               // Giá lưu thẳng bằng VND. Trước đây nhân 100 (kiểu cents)
               // nhưng formatPrice() lúc đọc không chia lại -> hiện sai 100 lần.
               price: BigInt(Math.round(variant.price)),
@@ -1001,6 +1048,11 @@ export class ProductsService {
         updateData.brand = updateProductDto.brand;
       if (updateProductDto.categoryId !== undefined)
         updateData.categoryId = updateProductDto.categoryId;
+      if (updateProductDto.taxRate !== undefined)
+        updateData.taxRate =
+          updateProductDto.taxRate == null
+            ? null
+            : Math.min(100, Math.max(0, Number(updateProductDto.taxRate)));
 
       // Update product basic info
       const updatedProduct = await this.prisma.product.update({
@@ -1030,14 +1082,20 @@ export class ProductsService {
           if (variantDto.id) {
             // Update existing variant
             const variantUpdateData: any = {};
+            for (const k of [
+              "weightGrams",
+              "lengthCm",
+              "widthCm",
+              "heightCm",
+              "serialRequired",
+              "warrantyMonths",
+            ])
+              if ((variantDto as any)[k] !== undefined)
+                variantUpdateData[k] = (variantDto as any)[k];
             if (variantDto.sku) variantUpdateData.sku = variantDto.sku;
             if (variantDto.price !== undefined) {
               // Parse price and validate
               const priceValue = Number(variantDto.price);
-              console.log("Updating variant price:", {
-                original: variantDto.price,
-                parsed: priceValue,
-              });
 
               if (isNaN(priceValue) || priceValue < 0) {
                 throw new Error(`Invalid price value: ${variantDto.price}`);
@@ -1051,8 +1109,15 @@ export class ProductsService {
 
               variantUpdateData.price = BigInt(priceVnd);
             }
-            if (variantDto.stock !== undefined)
-              variantUpdateData.stock = variantDto.stock;
+            if (variantDto.stock !== undefined) {
+              const existing = await this.prisma.variant.findUniqueOrThrow({
+                where: { id: variantDto.id },
+              });
+              if (variantDto.stock !== existing.stock)
+                throw new BadRequestException(
+                  "Điều chỉnh tồn bằng nghiệp vụ kho, không sửa tồn tổng từ sản phẩm.",
+                );
+            }
             if (variantDto.colors !== undefined) {
               // Ensure colors is either null or a valid JSON array
               variantUpdateData.colors = variantDto.colors
@@ -1067,11 +1132,24 @@ export class ProductsService {
               data: variantUpdateData,
             });
           } else {
+            if (Number(variantDto.stock || 0) !== 0)
+              throw new BadRequestException(
+                "Biến thể mới cần nhập kho trước khi bán.",
+              );
             // Create new variant
             await this.prisma.variant.create({
               data: {
                 productId: id,
                 sku: variantDto.sku,
+                weightGrams: (variantDto as any).weightGrams,
+                lengthCm: (variantDto as any).lengthCm,
+                widthCm: (variantDto as any).widthCm,
+                heightCm: (variantDto as any).heightCm,
+                serialRequired: Boolean((variantDto as any).serialRequired),
+                warrantyMonths:
+                  (variantDto as any).warrantyMonths == null
+                    ? null
+                    : Number((variantDto as any).warrantyMonths),
                 price: BigInt(Math.round(variantDto.price)),
                 stock: variantDto.stock || 0,
                 colors: variantDto.colors

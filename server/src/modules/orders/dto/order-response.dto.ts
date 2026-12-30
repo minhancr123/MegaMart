@@ -85,6 +85,7 @@ export class OrderResponseDto {
 
   @ApiProperty({ required: false })
   shippingMetadata?: any;
+  shipments?: any[];
 
   @ApiProperty()
   createdAt: Date;

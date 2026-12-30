@@ -23,57 +23,78 @@ export class AnalyticsService {
     const targetDate = date || new Date();
     const { startDate, endDate } = this.getDateRange(period, targetDate);
 
-    const orders = await this.prisma.order.findMany({
-      where: {
-        createdAt: {
-          gte: startDate,
-          lte: endDate,
-        },
-        status: {
-          notIn: EXCLUDED_REVENUE_STATUSES,
-        },
-      },
+    const allOrders = await this.prisma.order.findMany({
+      where: { createdAt: { gte: startDate, lte: endDate } },
       select: {
         id: true,
         total: true,
         status: true,
         createdAt: true,
         payments: {
-          select: { status: true },
+          select: {
+            status: true,
+            provider: true,
+            amount: true,
+            refundedAmount: true,
+            settledAmount: true,
+          },
         },
       },
     });
-
-    const totalRevenue = orders.reduce(
-      (sum, order) => sum + Number(order.total),
+    const orders = allOrders.filter(
+      (o) => !EXCLUDED_REVENUE_STATUSES.includes(o.status),
+    );
+    const received = allOrders
+      .flatMap((o) => o.payments)
+      .filter((p) => ["PAID", "REFUNDED"].includes(p.status));
+    const collectedAmount = received.reduce((n, p) => n + Number(p.amount), 0);
+    const refundedAmount = received.reduce(
+      (n, p) => n + Number(p.refundedAmount),
       0,
     );
-    // Thực thu = có payment PAID (online đã trả hoặc COD đã thu), hoặc đơn đã giao/hoàn thành.
-    // Không dựa vào order.status vì đơn online đã trả tiền vẫn đi qua CONFIRMED/PROCESSING/SHIPPING.
-    const paidOrders = orders.filter(
-      (o) =>
-        o.payments.some((p) => p.status === PaymentStatus.PAID) ||
-        o.status === OrderStatus.DELIVERED ||
-        o.status === OrderStatus.COMPLETED,
-    );
-    const paidRevenue = paidOrders.reduce(
-      (sum, order) => sum + Number(order.total),
+    const settledAmount = received.reduce(
+      (n, p) => n + Number(p.settledAmount),
       0,
     );
-
-    // Group by date for chart data
-    const revenueByDate = this.groupByDate(orders, period);
-
+    const codReceivable = received
+      .filter((p) => ["COD", "OTHER"].includes(p.provider))
+      .reduce((n, p) => n + Number(p.amount - p.settledAmount), 0);
+    const refundLiability = allOrders
+      .filter((o) => ["CANCELED", "FAILED"].includes(o.status))
+      .flatMap((o) => o.payments)
+      .filter((p) => ["PAID", "REFUNDED"].includes(p.status))
+      .reduce((n, p) => n + Number(p.amount - p.refundedAmount), 0);
+    const totalRevenue = allOrders
+      .filter((o) => ["DELIVERED", "COMPLETED", "REFUNDED"].includes(o.status))
+      .reduce(
+        (n, o) =>
+          n +
+          Number(o.total) -
+          o.payments.reduce((a, p) => a + Number(p.refundedAmount), 0),
+        0,
+      );
+    const bookedOrderValue = orders.reduce((n, o) => n + Number(o.total), 0);
     return {
       period,
       startDate,
       endDate,
       totalRevenue,
-      paidRevenue,
+      bookedOrderValue,
+      // Cohort report by order creation date, not a bank-statement cashflow report.
+      paidRevenue: settledAmount - refundedAmount,
+      collectedAmount,
+      settledAmount,
+      refundedAmount,
+      codReceivable,
+      refundLiability,
       totalOrders: orders.length,
-      paidOrders: paidOrders.length,
-      avgOrderValue: orders.length > 0 ? totalRevenue / orders.length : 0,
-      chartData: revenueByDate,
+      paidOrders: allOrders.filter(
+        (o) =>
+          o.payments.length &&
+          o.payments.every((p) => ["PAID", "REFUNDED"].includes(p.status)),
+      ).length,
+      avgOrderValue: orders.length ? bookedOrderValue / orders.length : 0,
+      chartData: this.groupByDate(orders, period),
     };
   }
 

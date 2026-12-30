@@ -1,3 +1,6 @@
+import { ConflictException } from "@nestjs/common";
+import { randomUUID } from "crypto";
+import { OrderStockService } from "../orders/order-stock.service";
 import {
   Injectable,
   NotFoundException,
@@ -136,6 +139,158 @@ export class InventoryService {
     });
   }
 
+  // ============== SUPPLIER PAYABLES ==============
+
+  private supplierPayableWhere(supplierId: string, query: any = {}) {
+    const where: any = { supplierId };
+    if (query?.type && ["PAYABLE", "PAYMENT", "RETURN"].includes(String(query.type)))
+      where.type = String(query.type);
+    if (query?.search?.trim()) {
+      const q = String(query.search).trim();
+      where.OR = [
+        { reference: { contains: q, mode: "insensitive" } },
+        { note: { contains: q, mode: "insensitive" } },
+      ];
+    }
+    const createdAt: any = {};
+    if (query?.from) {
+      const d = new Date(String(query.from));
+      if (!isNaN(d.getTime())) createdAt.gte = d;
+    }
+    if (query?.to) {
+      const d = new Date(String(query.to));
+      if (!isNaN(d.getTime())) {
+        d.setHours(23, 59, 59, 999);
+        createdAt.lte = d;
+      }
+    }
+    if (Object.keys(createdAt).length) where.createdAt = createdAt;
+    return where;
+  }
+
+  async getSupplierPayables(supplierId: string, query: any = {}) {
+    await this.findSupplierById(supplierId);
+    const page = Math.max(1, Number(query?.page) || 1);
+    const limit = Math.min(100, Math.max(1, Number(query?.limit) || 20));
+    const where = this.supplierPayableWhere(supplierId, query);
+    const [entries, total, balance] = await this.prisma.$transaction([
+      this.prisma.supplierPayable.findMany({
+        where,
+        orderBy: { createdAt: "desc" },
+        skip: (page - 1) * limit,
+        take: limit,
+      }),
+      this.prisma.supplierPayable.count({ where }),
+      this.prisma.supplierPayable.aggregate({
+        where: { supplierId },
+        _sum: { amount: true },
+      }),
+    ]);
+    return {
+      supplierId,
+      balance: Number(balance._sum.amount || 0n),
+      entries: entries.map((e: any) => ({
+        ...e,
+        amount: Number(e.amount),
+      })),
+      meta: {
+        page,
+        limit,
+        total,
+        totalPages: Math.max(1, Math.ceil(total / limit)),
+      },
+    };
+  }
+
+  async exportSupplierPayablesCsv(supplierId: string, query: any = {}) {
+    const supplier = await this.findSupplierById(supplierId);
+    const where = this.supplierPayableWhere(supplierId, query);
+    const entries = await this.prisma.supplierPayable.findMany({
+      where,
+      orderBy: { createdAt: "desc" },
+      take: 5000,
+    });
+    const esc = (v: any) => {
+      const s = v == null ? "" : String(v);
+      return /[",\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
+    };
+    const lines = [
+      ["Ngày", "Loại", "Chứng từ", "Ghi chú", "Số tiền", "Người tạo"]
+        .map(esc)
+        .join(","),
+      ...entries.map((e: any) =>
+        [
+          new Date(e.createdAt).toISOString(),
+          e.type,
+          e.reference || "",
+          e.note || "",
+          Number(e.amount),
+          e.createdBy || "",
+        ]
+          .map(esc)
+          .join(","),
+      ),
+    ];
+    return {
+      filename: `cong-no-${supplier.code || supplierId}-${new Date().toISOString().slice(0, 10)}.csv`,
+      csv: "\uFEFF" + lines.join("\n"),
+    };
+  }
+
+  async recordSupplierPayment(
+    supplierId: string,
+    dto: { amount: number; reference: string; note?: string },
+    actorId: string,
+  ) {
+    if (
+      !Number.isSafeInteger(Number(dto.amount)) ||
+      Number(dto.amount) <= 0 ||
+      !dto.reference?.trim()
+    ) {
+      throw new BadRequestException(
+        "Cần số tiền nguyên dương và mã chứng từ thanh toán NCC",
+      );
+    }
+    const reference = dto.reference.trim();
+    return this.prisma.$transaction(async (tx) => {
+      await tx.$queryRaw`SELECT "id" FROM "Supplier" WHERE "id" = ${supplierId} FOR UPDATE`;
+      const supplier = await tx.supplier.findUnique({
+        where: { id: supplierId },
+      });
+      if (!supplier) throw new NotFoundException("Không tìm thấy nhà cung cấp");
+      const duplicate = await tx.supplierPayable.findUnique({
+        where: { idempotencyKey: `supplier-payment:${supplierId}:${reference}` },
+      });
+      if (duplicate) {
+        throw new BadRequestException(
+          "Mã chứng từ thanh toán NCC đã được ghi nhận",
+        );
+      }
+      const current = await tx.supplierPayable.aggregate({
+        where: { supplierId },
+        _sum: { amount: true },
+      });
+      const balance = Number(current._sum.amount || 0n);
+      if (Number(dto.amount) > balance) {
+        throw new BadRequestException(
+          `Số tiền thanh toán vượt công nợ hiện tại (${balance})`,
+        );
+      }
+      const entry = await tx.supplierPayable.create({
+        data: {
+          supplierId,
+          type: "PAYMENT",
+          amount: -BigInt(Number(dto.amount)),
+          reference,
+          note: dto.note?.trim() || null,
+          idempotencyKey: `supplier-payment:${supplierId}:${reference}`,
+          createdBy: actorId,
+        },
+      });
+      return { ...entry, amount: Number(entry.amount) };
+    });
+  }
+
   // ============== WAREHOUSE INVENTORY ==============
 
   async getInventory(query: QueryInventoryDto) {
@@ -267,18 +422,57 @@ export class InventoryService {
     warehouseId: string,
     variantId: string,
     dto: UpdateInventoryDto,
+    actorId = "SYSTEM",
   ) {
-    // Upsert inventory record
-    return this.prisma.warehouseInventory.upsert({
-      where: {
-        warehouseId_variantId: { warehouseId, variantId },
-      },
-      update: dto,
-      create: {
-        warehouseId,
-        variantId,
-        ...dto,
-      },
+    return this.prisma.$transaction(async (tx) => {
+      await new OrderStockService().lockVariants(tx, [{ variantId }]);
+      const current = await tx.warehouseInventory.findUnique({
+        where: { warehouseId_variantId: { warehouseId, variantId } },
+      });
+      if (
+        !Number.isInteger(dto.quantity) ||
+        dto.quantity < (current?.reservedQuantity || 0)
+      )
+        throw new BadRequestException(
+          "Tồn thực tế không thể nhỏ hơn số đang giữ",
+        );
+      const delta = dto.quantity - (current?.quantity || 0);
+      if (delta && (await tx.lot.count({ where: { warehouseId, variantId } })))
+        throw new BadRequestException(
+          "Hàng quản lý theo lô phải điều chỉnh bằng phiếu và đối soát lô",
+        );
+      const row = await tx.warehouseInventory.upsert({
+        where: { warehouseId_variantId: { warehouseId, variantId } },
+        update: dto,
+        create: { warehouseId, variantId, ...dto },
+      });
+      if (delta) {
+        const changed =
+          await tx.$executeRaw`UPDATE "Variant" SET "stock" = "stock" + ${delta}, "updatedAt" = NOW() WHERE "id" = ${variantId} AND "stock" + ${delta} >= "reservedQuantity"`;
+        if (Number(changed) !== 1)
+          throw new ConflictException("Tồn tổng không khớp, cần đối soát");
+        await tx.stockMovement.create({
+          data: {
+            code: `ADJ-${randomUUID()}`,
+            type: "ADJUSTMENT",
+            warehouseId,
+            status: "COMPLETED",
+            createdBy: actorId,
+            completedAt: new Date(),
+            notes: `Điều chỉnh tồn ${current?.quantity || 0} → ${dto.quantity}`,
+            items: {
+              create: [
+                {
+                  variantId,
+                  quantity: Math.abs(delta),
+                  notes: delta < 0 ? "Giảm tồn" : "Tăng tồn",
+                },
+              ],
+            },
+          },
+        });
+      }
+      return row;
     });
   }
 
@@ -430,6 +624,16 @@ export class InventoryService {
   }
 
   async createStockMovement(dto: CreateStockMovementDto, createdBy: string) {
+    if (dto.orderId || ["SALE", "RETURN"].includes(dto.type))
+      throw new BadRequestException(
+        "Xuất bán/nhận trả theo đơn phải đi qua quy trình đơn hàng",
+      );
+    if (dto.type === "PURCHASE_RETURN" && !dto.supplierId)
+      throw new BadRequestException("Trả hàng NCC phải chọn nhà cung cấp");
+    if (dto.type === "PURCHASE_RETURN" && dto.purchaseOrderId)
+      throw new BadRequestException(
+        "Trả hàng NCC không link trực tiếp Purchase Order",
+      );
     // Generate code
     const year = new Date().getFullYear();
     const prefix = this.getMovementPrefix(dto.type as any);
@@ -442,7 +646,7 @@ export class InventoryService {
         },
       },
     });
-    const code = `${prefix}-${year}-${String(count + 1).padStart(4, "0")}`;
+    const code = `${prefix}-${year}-${randomUUID()}`;
 
     // Phiếu nhập link PO: PO phải ở trạng thái cho nhận + cùng kho nhận
     let purchaseOrder: any = null;
@@ -470,9 +674,9 @@ export class InventoryService {
       }
     }
 
-    // Calculate total amount for imports
+    // Calculate total amount for imports and supplier returns
     let totalAmount: bigint | undefined;
-    if (dto.type === "IMPORT") {
+    if (dto.type === "IMPORT" || dto.type === "PURCHASE_RETURN") {
       totalAmount = dto.items.reduce((sum, item) => {
         return sum + BigInt((item.unitPrice || 0) * item.quantity);
       }, BigInt(0));
@@ -550,6 +754,13 @@ export class InventoryService {
 
     // Update inventory based on movement type
     await this.prisma.$transaction(async (tx) => {
+      const claimed = await tx.stockMovement.updateMany({
+        where: { id, status: movement.status },
+        data: { status: "COMPLETED", completedAt: new Date() },
+      });
+      if (claimed.count !== 1)
+        throw new ConflictException("Phiếu vừa được xử lý bởi thao tác khác");
+      await new OrderStockService().lockVariants(tx, movement.items);
       for (const item of movement.items) {
         const qty = item.quantity;
         if (!Number.isInteger(qty) || qty <= 0) {
@@ -565,6 +776,13 @@ export class InventoryService {
           // Sổ lô giữ nguyên theo (hàng + HSD đi nguyên sang kho đích).
           await this.decreaseStock(tx, movement.warehouseId, item, qty, false);
           await this.increaseStock(tx, destWarehouseId, item.variantId, qty);
+          await this.transferLots(
+            tx,
+            movement.warehouseId,
+            destWarehouseId,
+            item.variantId,
+            qty,
+          );
         } else if (type === "IMPORT") {
           // Nhập kho Nấc 2: chỉ cộng số ĐẠT QC (mặc định = toàn bộ thực nhận
           // nếu chưa QC riêng), kèm vị trí kệ + pallet khi put-away.
@@ -645,6 +863,51 @@ export class InventoryService {
         await this.applyImportToPurchaseOrder(tx, movement as any);
       }
 
+      // Supplier payable ledger: accepted import adds payable, return reduces it.
+      if (
+        type === "IMPORT" &&
+        movement.supplierId &&
+        Number(movement.totalAmount || 0) > 0
+      ) {
+        const amount = BigInt(Math.round(Number(movement.totalAmount)));
+        await tx.supplierPayable.upsert({
+          where: { idempotencyKey: `import-payable:${id}` },
+          update: {},
+          create: {
+            supplierId: movement.supplierId,
+            purchaseOrderId: movement.purchaseOrderId || null,
+            stockMovementId: id,
+            type: "PAYABLE",
+            amount,
+            reference: movement.code,
+            note: movement.notes || null,
+            idempotencyKey: `import-payable:${id}`,
+            createdBy: movement.createdBy,
+          },
+        });
+      }
+      if (
+        type === "PURCHASE_RETURN" &&
+        movement.supplierId &&
+        Number(movement.totalAmount || 0) > 0
+      ) {
+        const amount = BigInt(Math.round(Number(movement.totalAmount)));
+        await tx.supplierPayable.upsert({
+          where: { idempotencyKey: `return-payable:${id}` },
+          update: {},
+          create: {
+            supplierId: movement.supplierId,
+            stockMovementId: id,
+            type: "RETURN",
+            amount: -amount,
+            reference: movement.code,
+            note: movement.notes || null,
+            idempotencyKey: `return-payable:${id}`,
+            createdBy: movement.createdBy,
+          },
+        });
+      }
+
       // Chốt trạng thái QC của phiếu nhập (nếu chưa QC riêng thì coi như đạt hết)
       if (type === "IMPORT" && (movement as any).qcStatus === "PENDING") {
         await tx.stockMovement.update({
@@ -697,24 +960,32 @@ export class InventoryService {
           reservedQuantity: delta,
         },
       });
-      await tx.variant.update({
-        where: { id: variantId },
-        data: { reservedQuantity: { increment: delta } },
-      });
+      const held =
+        await tx.$executeRaw`UPDATE "Variant" SET "reservedQuantity" = "reservedQuantity" + ${delta}, "updatedAt" = NOW() WHERE "id" = ${variantId} AND "stock" - "reservedQuantity" >= ${delta}`;
+      if (Number(held) !== 1)
+        throw new ConflictException("Không đủ tồn tổng khả dụng");
     } else if (delta < 0) {
       const qty = -delta;
-      await tx.$executeRaw`
-        UPDATE "WarehouseInventory"
-        SET "reservedQuantity" = GREATEST(0, "reservedQuantity" - ${qty}),
-            "updatedAt" = NOW()
-        WHERE "warehouseId" = ${warehouseId} AND "variantId" = ${variantId}
-      `;
-      await tx.$executeRaw`
-        UPDATE "Variant"
-        SET "reservedQuantity" = GREATEST(0, "reservedQuantity" - ${qty}),
-            "updatedAt" = NOW()
-        WHERE "id" = ${variantId}
-      `;
+      const orderHolds = await tx.orderStockAllocation.aggregate({
+        where: { warehouseId, variantId, status: "RESERVED" },
+        _sum: { quantity: true },
+      });
+      const current = await tx.warehouseInventory.findUnique({
+        where: { warehouseId_variantId: { warehouseId, variantId } },
+      });
+      if (
+        (current?.reservedQuantity || 0) - (orderHolds._sum.quantity || 0) <
+        qty
+      )
+        throw new BadRequestException(
+          "Không được giải phóng tồn giữ thuộc đơn bán bằng phiếu thủ công",
+        );
+      const changed =
+        await tx.$executeRaw`UPDATE "WarehouseInventory" SET "reservedQuantity" = "reservedQuantity" - ${qty}, "updatedAt" = NOW() WHERE "warehouseId" = ${warehouseId} AND "variantId" = ${variantId} AND "reservedQuantity" >= ${qty}`;
+      const total =
+        await tx.$executeRaw`UPDATE "Variant" SET "reservedQuantity" = "reservedQuantity" - ${qty}, "updatedAt" = NOW() WHERE "id" = ${variantId} AND "reservedQuantity" >= ${qty}`;
+      if (Number(changed) !== 1 || Number(total) !== 1)
+        throw new ConflictException("Tồn giữ không khớp");
     }
   }
 
@@ -762,11 +1033,28 @@ export class InventoryService {
     });
     if (!po || po.status === "CANCELLED" || po.status === "COMPLETED") return;
 
+    const tolerance = Math.min(
+      100,
+      Math.max(0, Number((po as any).overReceiptTolerancePercent || 0)),
+    );
     for (const item of movement.items as any[]) {
       const passed = item.qcPassedQty ?? item.quantity;
       if (passed <= 0) continue;
       const poItem = po.items.find((i: any) => i.variantId === item.variantId);
-      if (!poItem) continue;
+      if (!poItem) {
+        throw new BadRequestException(
+          `SKU ${item.variant?.sku || item.variantId} không thuộc PO ${po.code}`,
+        );
+      }
+      const maxAllowed = Math.floor(
+        poItem.orderedQty * (1 + tolerance / 100),
+      );
+      if (poItem.receivedQty + passed > maxAllowed) {
+        throw new BadRequestException(
+          `Nhận vượt PO ${po.code} cho SKU ${item.variant?.sku || item.variantId}: ` +
+            `đặt ${poItem.orderedQty}, dung sai ${tolerance}%, đã nhận ${poItem.receivedQty}, lần này ${passed}`,
+        );
+      }
       await tx.purchaseOrderItem.update({
         where: { id: poItem.id },
         data: { receivedQty: { increment: passed } },
@@ -917,7 +1205,8 @@ export class InventoryService {
         variantId,
         warehouseId,
         quantity: { gt: 0 },
-        status: { not: "BLOCKED" },
+        status: "ACTIVE",
+        OR: [{ expiryDate: null }, { expiryDate: { gt: new Date() } }],
       },
     });
     if (lots.length === 0) return;
@@ -939,6 +1228,56 @@ export class InventoryService {
         data: { quantity: left, status: left === 0 ? "EXHAUSTED" : undefined },
       });
       need -= take;
+    }
+  }
+
+  private async transferLots(
+    tx: any,
+    fromWarehouseId: string,
+    toWarehouseId: string,
+    variantId: string,
+    quantity: number,
+  ) {
+    const lots = await tx.lot.findMany({
+      where: { warehouseId: fromWarehouseId, variantId, quantity: { gt: 0 } },
+      orderBy: [{ expiryDate: { sort: "asc", nulls: "last" } }, { id: "asc" }],
+    });
+    let remaining = quantity;
+    for (const lot of lots) {
+      const take = Math.min(remaining, lot.quantity);
+      if (!take) break;
+      const moved = await tx.lot.create({
+        data: {
+          code: `TRANSFER-${randomUUID()}`,
+          variantId,
+          warehouseId: toWarehouseId,
+          supplierId: lot.supplierId,
+          quantity: take,
+          initialQty: take,
+          mfgDate: lot.mfgDate,
+          expiryDate: lot.expiryDate,
+          status: lot.status,
+          notes: `Điều chuyển từ lô ${lot.code}`,
+        },
+      });
+      await tx.lot.update({
+        where: { id: lot.id },
+        data: {
+          quantity: { decrement: take },
+          status: lot.quantity === take ? "EXHAUSTED" : lot.status,
+        },
+      });
+      const serials = await tx.serialNumber.findMany({
+        where: { lotId: lot.id, status: "IN_STOCK" },
+        orderBy: { createdAt: "asc" },
+        take,
+      });
+      if (serials.length)
+        await tx.serialNumber.updateMany({
+          where: { id: { in: serials.map((s) => s.id) } },
+          data: { lotId: moved.id },
+        });
+      remaining -= take;
     }
   }
 
@@ -968,10 +1307,12 @@ export class InventoryService {
       throw new BadRequestException("Không thể hủy phiếu đã hoàn thành");
     }
 
-    return this.prisma.stockMovement.update({
-      where: { id },
+    const changed = await this.prisma.stockMovement.updateMany({
+      where: { id, status: "PENDING" },
       data: { status: "CANCELLED" },
     });
+    if (changed.count !== 1) throw new ConflictException("Phiếu đã được xử lý");
+    return this.findStockMovementById(id);
   }
 
   // ============== PURCHASE ORDER (Nấc 2) ==============
@@ -1030,6 +1371,10 @@ export class InventoryService {
         warehouseId: dto.warehouseId,
         expectedDate: dto.expectedDate ? new Date(dto.expectedDate) : undefined,
         notes: dto.notes,
+        overReceiptTolerancePercent: Math.min(
+          100,
+          Math.max(0, Number(dto.overReceiptTolerancePercent || 0)),
+        ),
         totalAmount: totalAmount > 0 ? totalAmount : undefined,
         createdBy,
         items: {
@@ -2265,6 +2610,8 @@ export class InventoryService {
         return "HH";
       case "SALE":
         return "BH";
+      case "PURCHASE_RETURN":
+        return "PNCC";
       default:
         return "PK";
     }
@@ -2281,6 +2628,7 @@ export class InventoryService {
       case "TRANSFER_OUT":
       case "DAMAGE":
       case "SALE":
+      case "PURCHASE_RETURN":
         return -quantity;
       case "ADJUSTMENT":
         return quantity; // Can be positive or negative

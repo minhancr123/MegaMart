@@ -1,22 +1,18 @@
-import { Test, TestingModule } from "@nestjs/testing";
+import { Test } from "@nestjs/testing";
 import { AppController } from "./app.controller";
 import { AppService } from "./app.service";
-
+import { PrismaService } from "./prismaClient/prisma.service";
 describe("AppController", () => {
-  let appController: AppController;
-
-  beforeEach(async () => {
-    const app: TestingModule = await Test.createTestingModule({
+  it("delegates the root response to the configured service", async () => {
+    const prisma = { user: { findMany: jest.fn().mockResolvedValue([]) } };
+    const module = await Test.createTestingModule({
       controllers: [AppController],
-      providers: [AppService],
+      providers: [AppService, { provide: PrismaService, useValue: prisma }],
     }).compile();
-
-    appController = app.get<AppController>(AppController);
-  });
-
-  describe("root", () => {
-    it('should return "Hello World!"', () => {
-      expect(appController.getHello()).toBe("Hello World!");
+    expect(module.get(AppController).getHello()).toEqual({
+      status: "ok",
+      service: "MegaMart",
     });
+    expect(prisma.user.findMany).not.toHaveBeenCalled();
   });
 });

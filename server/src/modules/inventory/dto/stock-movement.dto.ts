@@ -22,6 +22,7 @@ export enum StockMovementType {
   SALE = "SALE",
   RESERVE = "RESERVE",
   RELEASE = "RELEASE",
+  PURCHASE_RETURN = "PURCHASE_RETURN",
 }
 
 export enum StockMovementStatus {

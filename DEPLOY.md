@@ -74,14 +74,23 @@ sau free-tier ~$25–40/tháng (EC2 t3.small + RDS db.t3.micro). Xem chi tiết 
 
 1. Route 53 (hoặc nhà cung cấp khác) tạo bản ghi A: `shop.cuaban.com → <Elastic IP>`.
 2. Deploy lần đầu ở chế độ **HTTP** (nginx mặc định chỉ có server 80) — kiểm tra web chạy.
-3. Xin cert trên EC2:
+3. Xin cert trên EC2 (thay `megamart24.tech` bằng domain thật):
    ```bash
-   sudo apt install -y certbot
-   sudo certbot certonly --webroot -w /var/www/certbot -d shop.cuaban.com
+   sudo apt update && sudo apt install -y certbot
+   sudo systemctl enable --now certbot.timer
+   sudo certbot certonly --webroot -w /var/www/certbot -d megamart24.tech
+   sudo certbot renew --dry-run
    ```
-4. Sửa `nginx/default.conf`: thay `YOUR_DOMAIN` bằng domain thật, bỏ comment block 443, build lại image nginx (push main để CD build, hoặc `docker compose build nginx` tay trên EC2).
-5. Deploy lại → mở `https://shop.cuaban.com`. Gia hạn tự động: `sudo certbot renew --dry-run` + cron.
-6. Đổi `VNPAY_RETURN_URL`, `SEPAY_WEBHOOK_URL`, `FRONTEND_URL` sang `https://...` trong `.env.prod`.
+   Deploy workflow tự cài certbot (nếu thiếu), tạo hook `/etc/letsencrypt/renewal-hooks/deploy/reload-megamart-nginx.sh` để reload container nginx sau khi gia hạn, và tự chạy `certbot renew` mỗi lần deploy.
+4. `nginx/default.conf` trong repo đã trỏ sẵn `/etc/letsencrypt/live/megamart24.tech/...`; đổi domain khác thì sửa `server_name` + 2 đường dẫn `ssl_certificate*` rồi build lại image nginx (push main để CD build, hoặc `docker compose build nginx` tay trên EC2).
+5. Deploy lại → mở `https://megamart24.tech`. Kiểm tra tự gia hạn: `systemctl status certbot.timer` và `sudo certbot renew --dry-run`.
+6. Đổi `VNPAY_RETURN_URL`, `SEPAY_WEBHOOK_URL`, `FRONTEND_URL` sang `https://megamart24.tech/...` trong `.env.prod`.
+7. **Nếu cert đã hết hạn** (trình duyệt báo “Not secure”, `curl` báo `certificate has expired`): SSH vào EC2 chạy 1 lần:
+   ```bash
+   sudo certbot renew --force-renewal --webroot -w /var/www/certbot
+   cd ~/megamart && docker compose -f docker-compose.prod.yml exec -T nginx nginx -s reload
+   ```
+   Nếu `certbot renew` báo không có renewal config, chạy `sudo certbot certificates` rồi xin lại bằng `certbot certonly` ở bước 3.
 
 ## Bước 5 — GitHub Secrets & Vars
 

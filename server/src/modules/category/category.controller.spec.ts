@@ -1,3 +1,4 @@
+jest.mock("src/utils/verifyJWT.util", () => ({ verifyJWT: jest.fn() }));
 import { Test, TestingModule } from "@nestjs/testing";
 import { CategoryController } from "./category.controller";
 import { CategoryService } from "./category.service";
@@ -9,7 +10,9 @@ describe("CategoryController", () => {
     const module: TestingModule = await Test.createTestingModule({
       controllers: [CategoryController],
       providers: [CategoryService],
-    }).compile();
+    })
+      .useMocker(() => ({}))
+      .compile();
 
     controller = module.get<CategoryController>(CategoryController);
   });

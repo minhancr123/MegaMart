@@ -27,7 +27,19 @@ echo "deb [arch=$(dpkg --print-architecture) signed-by=/etc/apt/keyrings/docker.
 apt-get update -y
 apt-get install -y docker-ce docker-ce-cli containerd.io docker-buildx-plugin docker-compose-plugin
 
-# 3. AWS CLI v2 (để EC2 tự login ECR lúc deploy)
+# 3. AWS CLI v2 + certbot (để EC2 tự login ECR và tự gia hạn HTTPS)
+apt-get install -y certbot
+systemctl enable --now certbot.timer || true
+mkdir -p /etc/letsencrypt/renewal-hooks/deploy
+cat >/etc/letsencrypt/renewal-hooks/deploy/reload-megamart-nginx.sh <<'HOOK'
+#!/bin/sh
+# Reload nginx container sau khi Let's Encrypt gia hạn cert thành công.
+if docker ps --format '{{.Names}}' | grep -qx megamart_nginx; then
+  docker exec megamart_nginx nginx -s reload >/dev/null 2>&1 || true
+fi
+HOOK
+chmod +x /etc/letsencrypt/renewal-hooks/deploy/reload-megamart-nginx.sh
+
 if ! command -v aws >/dev/null 2>&1; then
   curl -sS "https://awscli.amazonaws.com/awscli-exe-linux-$(uname -m).zip" -o /tmp/awscliv2.zip
   apt-get install -y unzip

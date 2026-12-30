@@ -31,11 +31,13 @@ model User {
   wallet                 Wallet?
   shipperProfile         ShipperProfile?
   assignedOrders         Order[]                 @relation("ShipperOrders")
+  manualShippingQuotes   ManualShippingQuote[]
   recommendations        UserRecommendation[]
   nurtureQueue           LoyaltyNurtureQueue[]
   loyaltyPoints          Int                     @default(0)
   lifetimePoints         Int                     @default(0)
   loyaltyTransactions    LoyaltyTransaction[]
+  loyaltyPointLots       LoyaltyPointLot[]
   redeemedVouchers       RedeemedVoucher[]
   customerTagAssignments CustomerTagAssignment[] @relation("CustomerTagAssignments")
   customerNotes          CustomerNote[]          @relation("CustomerNotes")
@@ -79,6 +81,7 @@ model Product {
   descriptionImages String[]             @default([])
   brand             String?
   categoryId        String?
+  taxRate           Float? // VAT % per product; null = fallback VAT_RATE env
   soldCount         Int                  @default(0)
   createdAt         DateTime             @default(now())
   updatedAt         DateTime             @updatedAt
@@ -133,23 +136,29 @@ model Category {
 }
 
 model Variant {
-  id                   String               @id @default(cuid())
+  id                   String                 @id @default(cuid())
   productId            String
-  sku                  String               @unique
+  sku                  String                 @unique
   price                BigInt
   salePrice            BigInt? // Giá sau khi giảm (nếu có sale)
   discountPercent      Int? // % giảm giá (0-100)
   saleStartDate        DateTime? // Ngày bắt đầu sale
-  saleEndDate            DateTime? // Ngày kết thúc sale
-  saleCampaignId         String?
-  stock                Int                  @default(0)
+  saleEndDate          DateTime? // Ngày kết thúc sale
+  saleCampaignId       String?
+  weightGrams          Int?
+  lengthCm             Int?
+  widthCm              Int?
+  heightCm             Int?
+  serialRequired       Boolean                @default(false)
+  warrantyMonths       Int?
+  stock                Int                    @default(0)
   // On Hand = stock. Reserved = reservedQuantity (hàng giữ cho đơn chưa xuất).
   // Available = stock - reservedQuantity (tính động, không lưu cột riêng).
-  reservedQuantity     Int                  @default(0)
+  reservedQuantity     Int                    @default(0)
   colors               Json? // Array các màu: [{hex: "#ff0000", name: "Đỏ", imageUrl: "..."}]
   attributes           Json?
-  createdAt            DateTime             @default(now())
-  updatedAt            DateTime             @updatedAt
+  createdAt            DateTime               @default(now())
+  updatedAt            DateTime               @updatedAt
   cartItems            CartItem[]
   orderItems           OrderItem[]
   flashSaleItems       FlashSaleItem[]
@@ -160,8 +169,9 @@ model Variant {
   lots                 Lot[]
   serials              SerialNumber[]
   dailySales           DailyVariantSale[]
-  product              Product              @relation(fields: [productId], references: [id], onDelete: Cascade)
-  saleCampaign         SaleCampaign?        @relation(fields: [saleCampaignId], references: [id], onDelete: SetNull)
+  stockAllocations     OrderStockAllocation[]
+  product              Product                @relation(fields: [productId], references: [id], onDelete: Cascade)
+  saleCampaign         SaleCampaign?          @relation(fields: [saleCampaignId], references: [id], onDelete: SetNull)
   saleCampaignItems    SaleCampaignItem[]
 
   @@index([sku])
@@ -231,38 +241,47 @@ model CartItem {
 }
 
 model Order {
-  id                   String               @id @default(cuid())
-  code                 String               @unique
+  id                   String                 @id @default(cuid())
+  code                 String                 @unique
+  checkoutKey          String?                @unique
   userId               String?
-  status               OrderStatus          @default(PENDING)
+  status               OrderStatus            @default(PENDING)
   total                BigInt
-  discountAmount       BigInt               @default(0)
+  discountAmount       BigInt                 @default(0)
   voucherCode          String?
   voucherId            String?
-  vatAmount            BigInt               @default(0)
-  shippingFee          BigInt               @default(0)
+  vatAmount            BigInt                 @default(0)
+  shippingFee          BigInt                 @default(0)
   // Vận chuyển GHN
-  shippingCarrier      String?              @default("GHN")
-  shippingOrderCode    String?              @unique
-  shippingFeeReal      BigInt?              @default(0)
+  shippingCarrier      String?                @default("GHN")
+  shippingOrderCode    String?                @unique
+  shippingFeeReal      BigInt?                @default(0)
   shippingStatus       String?
   expectedDeliveryDate DateTime?
   shippingMetadata     Json?
   assignedShipperId    String?
-  assignedShipper      User?                @relation("ShipperOrders", fields: [assignedShipperId], references: [id])
-  createdAt            DateTime             @default(now())
-  updatedAt            DateTime             @updatedAt
+  assignedShipper      User?                  @relation("ShipperOrders", fields: [assignedShipperId], references: [id])
+  createdAt            DateTime               @default(now())
+  updatedAt            DateTime               @updatedAt
   shippingAddress      Json?
   billingAddress       Json?
-  user                 User?                @relation(fields: [userId], references: [id])
+  invoiceNumber        String?                @unique
+  invoiceIssuedAt      DateTime?
+  user                 User?                  @relation(fields: [userId], references: [id])
   items                OrderItem[]
   payments             Payment[]
-  voucher              Voucher?             @relation(fields: [voucherId], references: [id])
+  voucher              Voucher?               @relation(fields: [voucherId], references: [id])
   voucherUsages        VoucherUsage[]
   statusHistory        OrderStatusHistory[]
   shipmentEvents       ShipmentEvent[]
   deliveryProofs       DeliveryProof[]
   refundRequests       RefundRequest[]
+  stockAllocations     OrderStockAllocation[]
+  shipments            OrderShipment[]
+  receipts             PaymentReceipt[]
+  exchangeOriginalRequests    ExchangeRequest[] @relation("ExchangeOriginalOrder")
+  exchangeReplacementRequest  ExchangeRequest? @relation("ExchangeReplacementOrder")
+  eInvoice             EInvoice?
 
   @@index([userId, status])
   @@index([assignedShipperId])
@@ -290,30 +309,41 @@ model OrderStatusHistory {
 }
 
 model OrderItem {
-  id        String   @id @default(cuid())
-  orderId   String
-  variantId String
-  price     BigInt
-  quantity  Int
-  createdAt DateTime @default(now())
-  order     Order    @relation(fields: [orderId], references: [id], onDelete: Cascade)
-  variant   Variant  @relation(fields: [variantId], references: [id])
+  id                String   @id @default(cuid())
+  orderId           String
+  variantId         String
+  price             BigInt
+  quantity          Int
+  flashSaleItemId   String?
+  taxRate           Float    @default(0) // VAT % snapshot at purchase time
+  taxAmount         BigInt   @default(0)
+  discountAllocated BigInt   @default(0)
+  createdAt         DateTime @default(now())
+  order             Order    @relation(fields: [orderId], references: [id], onDelete: Cascade)
+  variant           Variant  @relation(fields: [variantId], references: [id])
+  refundItems       RefundItem[]
 
   @@index([orderId])
   @@index([variantId])
 }
 
 model Payment {
-  id        String          @id @default(cuid())
-  orderId   String
-  provider  PaymentProvider
-  amount    BigInt
-  currency  String          @default("VND")
-  status    PaymentStatus   @default(PENDING)
-  raw       Json?
-  createdAt DateTime        @default(now())
-  updatedAt DateTime        @updatedAt
-  order     Order           @relation(fields: [orderId], references: [id], onDelete: Cascade)
+  id                  String             @id @default(cuid())
+  orderId             String
+  provider            PaymentProvider
+  amount              BigInt
+  currency            String             @default("VND")
+  status              PaymentStatus      @default(PENDING)
+  raw                 Json?
+  refundedAmount      BigInt             @default(0)
+  settledAmount       BigInt             @default(0)
+  settledAt           DateTime?
+  settlementReference String?
+  settlements PaymentSettlement[]
+  refundAllocations   RefundAllocation[]
+  createdAt           DateTime           @default(now())
+  updatedAt           DateTime           @updatedAt
+  order               Order              @relation(fields: [orderId], references: [id], onDelete: Cascade)
 
   @@index([orderId])
   @@index([status])
@@ -627,6 +657,8 @@ model Settings {
   maintenanceMode    Boolean  @default(false)
   enableReviews      Boolean  @default(true)
   enableRegistration Boolean  @default(true)
+  refundChannels     Json?
+  eInvoiceProvider   String?  @default("LOCAL")
   createdAt          DateTime @default(now())
   updatedAt          DateTime @updatedAt
 }
@@ -717,19 +749,23 @@ model AuditLog {
 
 // Kho hàng / Chi nhánh
 model Warehouse {
-  id             String               @id @default(cuid())
-  name           String
-  code           String               @unique // Mã kho: KHO-HCM, KHO-HN
-  address        String?
-  phone          String?
-  isActive       Boolean              @default(true)
-  createdAt      DateTime             @default(now())
-  updatedAt      DateTime             @updatedAt
-  inventories    WarehouseInventory[]
-  stockMovements StockMovement[]
-  pallets        Pallet[]
-  purchaseOrders PurchaseOrder[]
-  lots           Lot[]
+  id               String                 @id @default(cuid())
+  name             String
+  code             String                 @unique // Mã kho: KHO-HCM, KHO-HN
+  address          String?
+  ghnShopId      Int?
+  ghnDistrictId    Int?
+  phone            String?
+  isActive         Boolean                @default(true)
+  createdAt        DateTime               @default(now())
+  updatedAt        DateTime               @updatedAt
+  inventories      WarehouseInventory[]
+  stockMovements   StockMovement[]
+  pallets          Pallet[]
+  purchaseOrders   PurchaseOrder[]
+  stockAllocations OrderStockAllocation[]
+  shipments        OrderShipment[]
+  lots             Lot[]
 
   @@index([code])
   @@index([isActive])
@@ -801,6 +837,7 @@ enum StockMovementType {
   SALE // Bán hàng (tự động)
   RESERVE // Giữ hàng cho đơn (thủ kho lập tay)
   RELEASE // Giải phóng hàng giữ (thủ kho lập tay)
+  PURCHASE_RETURN // Trả hàng cho nhà cung cấp
 }
 
 // Phiếu nhập/xuất kho
@@ -884,6 +921,7 @@ model PurchaseOrder {
   expectedDate      DateTime?
   notes             String?
   totalAmount       BigInt?
+  overReceiptTolerancePercent Float @default(0)
   createdBy         String // User ID tạo PO
   confirmedAt       DateTime? // NCC bấm xác nhận đã nhận PO
   confirmedNote     String? // Ghi chú xác nhận của NCC (vd ngày giao dự kiến)
@@ -986,11 +1024,13 @@ model SerialNumber {
   variant   Variant      @relation(fields: [variantId], references: [id])
   lotId     String?
   lot       Lot?         @relation(fields: [lotId], references: [id])
-  status    SerialStatus @default(IN_STOCK)
-  orderId   String? // Đơn đã bán (khi SOLD)
-  notes     String?
-  createdAt DateTime     @default(now())
-  updatedAt DateTime     @updatedAt
+  status        SerialStatus @default(IN_STOCK)
+  orderId       String? // Đơn đã bán (khi SOLD)
+  soldAt        DateTime?
+  warrantyUntil DateTime?
+  notes         String?
+  createdAt     DateTime     @default(now())
+  updatedAt     DateTime     @updatedAt
 
   @@index([variantId])
   @@index([lotId])
@@ -1062,24 +1102,28 @@ model DeliveryProof {
 }
 
 model RefundRequest {
-  id               String   @id @default(cuid())
+  id               String             @id @default(cuid())
   orderId          String
-  order            Order    @relation(fields: [orderId], references: [id], onDelete: Cascade)
+  order            Order              @relation(fields: [orderId], references: [id], onDelete: Cascade)
   amount           BigInt
-  reason           String   @db.Text
-  method           String   @default("MANUAL") // MANUAL | ORIGINAL_GATEWAY | BANK_TRANSFER
+  reason           String             @db.Text
+  method           String             @default("MANUAL") // MANUAL | ORIGINAL_GATEWAY | BANK_TRANSFER
   channel          String? // WALLET | SEPAY | MANUAL — kênh hoàn thực tế
-  idempotencyKey   String?  @unique
+  idempotencyKey   String?            @unique
+  allocations      RefundAllocation[]
+  items            RefundItem[]
+  processingAt     DateTime?
+  executedAt       DateTime?
   externalRefundId String?
-  failureReason    String?  @db.Text
+  failureReason    String?            @db.Text
   rawResponse      Json?
   bankInfo         Json?
-  status           String   @default("PENDING") // PENDING | APPROVED | REJECTED | COMPLETED
+  status           String             @default("PENDING") // PENDING | APPROVED | REJECTED | COMPLETED
   requestedBy      String?
   reviewedBy       String?
-  reviewedNote     String?  @db.Text
-  createdAt        DateTime @default(now())
-  updatedAt        DateTime @updatedAt
+  reviewedNote     String?            @db.Text
+  createdAt        DateTime           @default(now())
+  updatedAt        DateTime           @updatedAt
 
   @@index([orderId, status])
   @@index([status, createdAt(sort: Desc)])
@@ -1162,11 +1206,49 @@ model LoyaltyTransaction {
   idempotencyKey String?  @unique // order-award-{orderId}
   balanceBefore  Int
   balanceAfter   Int
+  expiresAt      DateTime?
   createdAt      DateTime @default(now())
 
   @@index([userId, createdAt(sort: Desc)])
   @@index([orderId])
   @@index([idempotencyKey])
+}
+
+// Point lots track expiry per earn so points can expire FIFO without losing ledger trail.
+model LoyaltyPointLot {
+  id              String   @id @default(cuid())
+  userId          String
+  user            User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  orderId         String?
+  idempotencyKey  String?  @unique
+  points          Int
+  remainingPoints Int
+  earnedAt        DateTime @default(now())
+  expiresAt       DateTime
+  createdAt       DateTime @default(now())
+  updatedAt       DateTime @updatedAt
+
+  @@index([userId, expiresAt])
+  @@index([orderId])
+}
+
+// Supplier payable ledger: positive amount = owed to supplier, negative = payment/return.
+model SupplierPayable {
+  id              String   @id @default(cuid())
+  supplierId      String
+  purchaseOrderId String?
+  stockMovementId String?
+  type            String // PAYABLE | PAYMENT | RETURN
+  amount          BigInt
+  reference       String?
+  note            String?
+  idempotencyKey  String?  @unique
+  createdBy       String
+  createdAt       DateTime @default(now())
+
+  @@index([supplierId, createdAt])
+  @@index([purchaseOrderId])
+  @@index([stockMovementId])
 }
 
 model RedeemedVoucher {
@@ -1282,4 +1364,245 @@ model ProductRedirect {
   createdAt       DateTime @default(now())
 
   @@index([targetProductId])
+}
+
+// Reservation and physical fulfilment are independent of financial refunds.
+model OrderStockAllocation {
+  id               String               @id @default(cuid())
+  orderId          String
+  variantId        String
+  warehouseId      String
+  quantity         Int
+  order            Order                @relation(fields: [orderId], references: [id])
+  variant          Variant              @relation(fields: [variantId], references: [id])
+  warehouse        Warehouse            @relation(fields: [warehouseId], references: [id])
+  returns          StockReturnReceipt[]
+  refundItems      RefundItem[]
+  status           String               @default("RESERVED")
+  returnedQuantity Int                  @default(0)
+  lots             Json?
+  createdAt        DateTime             @default(now())
+  updatedAt        DateTime             @updatedAt
+
+  @@unique([orderId, variantId, warehouseId])
+  @@index([orderId, status])
+}
+
+model OrderShipment {
+  id                   String    @id @default(cuid())
+  orderId              String
+  order                Order     @relation(fields: [orderId], references: [id], onDelete: Cascade)
+  warehouseId          String
+  warehouse            Warehouse @relation(fields: [warehouseId], references: [id])
+  sequence             Int
+  parcel               Json?
+  items                Json
+  fee                  BigInt    @default(0)
+  codAmount            BigInt    @default(0)
+  codSettledAmount     BigInt    @default(0)
+  shippingOrderCode    String?   @unique
+  carrier              String?   @default("GHN")
+  shippingStatus       String?
+  expectedDeliveryDate DateTime?
+  metadata             Json?
+  codRemittances       CodRemittanceAllocation[]
+  createdAt            DateTime  @default(now())
+  updatedAt            DateTime  @updatedAt
+
+  @@unique([orderId, sequence])
+  @@index([orderId])
+  @@index([shippingOrderCode])
+}
+
+model ManualShippingQuote {
+  id         String    @id @default(cuid())
+  userId     String
+  user       User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  cartId     String
+  address    Json
+  items      Json
+  status     String    @default("PENDING") // PENDING | APPROVED | REJECTED | USED | EXPIRED
+  quotedFee  BigInt?
+  note       String?
+  reviewedBy String?
+  reviewedAt DateTime?
+  expiresAt  DateTime?
+  orderId    String?   @unique
+  createdAt  DateTime  @default(now())
+  updatedAt  DateTime  @updatedAt
+
+  @@index([userId, cartId, status])
+  @@index([status])
+}
+
+model StockReturnReceipt {
+  id             String               @id @default(cuid())
+  idempotencyKey String               @unique
+  allocationId   String
+  allocation     OrderStockAllocation @relation(fields: [allocationId], references: [id])
+  quantity       Int
+  disposition    String
+  serials        Json?
+  note           String
+  createdBy      String
+  createdAt      DateTime             @default(now())
+}
+
+model RefundAllocation {
+  id        String        @id @default(cuid())
+  requestId String
+  paymentId String
+  request   RefundRequest @relation(fields: [requestId], references: [id])
+  payment   Payment       @relation(fields: [paymentId], references: [id])
+  amount    BigInt
+
+  @@unique([requestId, paymentId])
+  @@index([paymentId])
+}
+
+model PaymentReceipt {
+  id         String   @id @default(cuid())
+  provider   String
+  externalId String
+  orderId    String?
+  order      Order?   @relation(fields: [orderId], references: [id])
+  amount     BigInt
+  status     String
+  reason     String?
+  raw        Json
+  createdAt  DateTime @default(now())
+
+  @@unique([provider, externalId])
+  @@index([status, createdAt])
+}
+
+model WebhookInbox {
+  id          String    @id @default(cuid())
+  provider    String
+  eventKey    String
+  payload     Json
+  status      String    @default("PENDING")
+  attempts    Int       @default(0)
+  availableAt DateTime  @default(now())
+  lockedAt    DateTime?
+  lastError   String?
+  processedAt DateTime?
+  createdAt   DateTime  @default(now())
+
+  @@unique([provider, eventKey])
+  @@index([status, availableAt])
+}
+
+model PaymentSettlement {
+  id String @id @default(cuid())
+  paymentId String
+  payment Payment @relation(fields: [paymentId], references: [id])
+  amount BigInt
+  reference String
+  createdBy String
+  createdAt DateTime @default(now())
+  @@unique([paymentId, reference])
+}
+
+model RefundItem {
+  id            String               @id @default(cuid())
+  requestId     String
+  request       RefundRequest        @relation(fields: [requestId], references: [id], onDelete: Cascade)
+  orderItemId   String
+  orderItem     OrderItem            @relation(fields: [orderItemId], references: [id])
+  variantId     String
+  allocationId  String?
+  allocation    OrderStockAllocation? @relation(fields: [allocationId], references: [id])
+  quantity      Int
+  amount        BigInt
+  createdAt     DateTime             @default(now())
+
+  @@index([requestId])
+  @@index([orderItemId])
+  @@index([allocationId])
+}
+
+model ExchangeRequest {
+  id                 String          @id @default(cuid())
+  code               String          @unique
+  originalOrderId    String
+  originalOrder      Order           @relation("ExchangeOriginalOrder", fields: [originalOrderId], references: [id], onDelete: Cascade)
+  replacementOrderId String?         @unique
+  replacementOrder   Order?          @relation("ExchangeReplacementOrder", fields: [replacementOrderId], references: [id])
+  userId             String?
+  status             String          @default("REQUESTED") // REQUESTED | APPROVED | RECEIVED | SHIPPED | COMPLETED | REJECTED | CANCELED
+  reason             String          @db.Text
+  note               String?         @db.Text
+  idempotencyKey     String?         @unique
+  returnItems        Json
+  replacementItems   Json
+  receivedItems      Json?
+  reviewedBy         String?
+  reviewedAt         DateTime?
+  receivedAt         DateTime?
+  completedAt        DateTime?
+  createdAt          DateTime        @default(now())
+  updatedAt          DateTime        @updatedAt
+  events             ExchangeEvent[]
+
+  @@index([originalOrderId, status])
+  @@index([replacementOrderId])
+}
+
+model ExchangeEvent {
+  id         String          @id @default(cuid())
+  exchangeId String
+  exchange   ExchangeRequest @relation(fields: [exchangeId], references: [id], onDelete: Cascade)
+  action     String
+  fromStatus String?
+  toStatus   String?
+  note       String?         @db.Text
+  createdBy  String?
+  createdAt  DateTime        @default(now())
+
+  @@index([exchangeId, createdAt])
+}
+
+model CodRemittance {
+  id              String                    @id @default(cuid())
+  reference       String                    @unique
+  amount          BigInt
+  allocatedAmount BigInt                    @default(0)
+  note            String?                   @db.Text
+  createdBy       String
+  createdAt       DateTime                  @default(now())
+  allocations     CodRemittanceAllocation[]
+}
+
+model CodRemittanceAllocation {
+  id              String        @id @default(cuid())
+  remittanceId    String
+  remittance      CodRemittance @relation(fields: [remittanceId], references: [id], onDelete: Cascade)
+  shipmentId      String
+  shipment        OrderShipment @relation(fields: [shipmentId], references: [id])
+  amount          BigInt
+  paymentSettlementId String?   @unique
+  createdAt       DateTime      @default(now())
+
+  @@unique([remittanceId, shipmentId])
+  @@index([shipmentId])
+}
+
+model EInvoice {
+  id             String   @id @default(cuid())
+  orderId        String   @unique
+  order          Order    @relation(fields: [orderId], references: [id], onDelete: Cascade)
+  provider       String
+  invoiceNumber  String
+  status         String   // ISSUED | FAILED | PENDING | CANCELED
+  taxAuthorityCode String?
+  lookupUrl      String?
+  signedHash     String?
+  signature      String?  @db.Text
+  payload        Json?
+  issuedAt       DateTime?
+  createdAt      DateTime @default(now())
+  updatedAt      DateTime @updatedAt
+
+  @@index([status])
 }

@@ -69,6 +69,7 @@ export default function EditProductPage() {
                 description: product.description || "",
                 brand: product.brand || "",
                 categoryId: product.category?.id || "",
+                taxRate: (product as any).taxRate ?? undefined,
                 variants: product.variants?.map((v: any) => {
                     const attributes = v.attributes || {};
                     // Sync all colors to attributes.color (comma-separated)
@@ -80,6 +81,9 @@ export default function EditProductPage() {
                         sku: v.sku,
                         price: Number(v.price),
                         stock: v.stock,
+                        serialRequired: Boolean(v.serialRequired),
+                        warrantyMonths:
+                            v.warrantyMonths == null ? undefined : Number(v.warrantyMonths),
                         colors: v.colors || [],
                         attributes
                     };

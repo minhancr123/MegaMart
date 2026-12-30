@@ -2,7 +2,13 @@
 
 import { useState, useEffect } from "react";
 import { useParams, useRouter } from "next/navigation";
-import { fetchOrderById, cancelOrder, confirmReceipt } from "@/lib/orderApi";
+import {
+  fetchOrderById,
+  cancelOrder,
+  confirmReceipt,
+  createOrderExchange,
+  listOrderExchanges,
+} from "@/lib/orderApi";
 import { Card } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -28,8 +34,16 @@ import { toast } from "sonner";
 import { formatPrice, getErrorMessage } from "@/lib/utils";
 import Image from "next/image";
 import Link from "next/link";
-import { visibleAttributes, formatAttributeValue } from "@/lib/productAttributes";
-import { paymentProviderName, refundMethodName, refundStatusName, refundChannelName } from "@/lib/paymentLabels";
+import {
+  visibleAttributes,
+  formatAttributeValue,
+} from "@/lib/productAttributes";
+import {
+  paymentProviderName,
+  refundMethodName,
+  refundStatusName,
+  refundChannelName,
+} from "@/lib/paymentLabels";
 import {
   requestRefund,
   listRefundRequests,
@@ -52,7 +66,14 @@ const statusConfig: Record<
   string,
   {
     label: string;
-    tone: "default" | "secondary" | "destructive" | "outline" | "success" | "warning" | "info";
+    tone:
+      | "default"
+      | "secondary"
+      | "destructive"
+      | "outline"
+      | "success"
+      | "warning"
+      | "info";
     icon: any;
   }
 > = {
@@ -78,22 +99,57 @@ export default function OrderDetailPage() {
 
   // Refund & Completion States
   const [refunds, setRefunds] = useState<RefundRequestItem[]>([]);
+  const [exchanges, setExchanges] = useState<any[]>([]);
+  const [exchangeSubmitting, setExchangeSubmitting] = useState(false);
   const [refundOpen, setRefundOpen] = useState(false);
   const [refundReason, setRefundReason] = useState("");
   const [refundMethod, setRefundMethod] = useState("WALLET");
   const [refundSubmitting, setRefundSubmitting] = useState(false);
   const [completing, setCompleting] = useState(false);
+  const [momoPayment, setMomoPayment] = useState<any>(null);
+  const [momoLoading, setMomoLoading] = useState(false);
 
   useEffect(() => {
     if (order?.id) {
       listRefundRequests(order.id)
         .then(setRefunds)
         .catch(() => setRefunds([]));
+      listOrderExchanges(order.id)
+        .then(setExchanges)
+        .catch(() => setExchanges([]));
     }
   }, [order?.id]);
 
+  const handleRequestExchange = async () => {
+    const firstItem = (order?.items || [])[0];
+    if (!firstItem) return;
+    if (
+      !confirm(
+        "Gửi yêu cầu đổi sản phẩm này sang hàng mới cùng loại? Bộ phận CSKH sẽ liên hệ để duyệt và nhận hàng cũ.",
+      )
+    )
+      return;
+    setExchangeSubmitting(true);
+    try {
+      await createOrderExchange(order.id, {
+        reason: "Khách yêu cầu đổi sản phẩm mới cùng loại",
+        returnItems: [
+          { variantId: firstItem.variantId, quantity: 1 },
+        ],
+        idempotencyKey: crypto.randomUUID(),
+      });
+      toast.success("Đã gửi yêu cầu đổi hàng");
+      setExchanges(await listOrderExchanges(order.id));
+    } catch (err: any) {
+      toast.error(getErrorMessage(err, "Không gửi được yêu cầu đổi hàng"));
+    } finally {
+      setExchangeSubmitting(false);
+    }
+  };
+
   const handleConfirmReceived = async () => {
-    if (!confirm("Xác nhận bạn đã nhận đủ hàng và hài lòng với đơn hàng?")) return;
+    if (!confirm("Xác nhận bạn đã nhận đủ hàng và hài lòng với đơn hàng?"))
+      return;
     setCompleting(true);
     try {
       await confirmReceipt(order.id);
@@ -117,7 +173,9 @@ export default function OrderDetailPage() {
         reason: refundReason.trim(),
         method: refundMethod,
       });
-      toast.success("Đã gửi yêu cầu hoàn tiền. CSKH MegaMart sẽ liên hệ xử lý.");
+      toast.success(
+        "Đã gửi yêu cầu hoàn tiền. CSKH MegaMart sẽ liên hệ xử lý.",
+      );
       setRefundOpen(false);
       setRefundReason("");
       const updated = await listRefundRequests(order.id);
@@ -142,13 +200,26 @@ export default function OrderDetailPage() {
   // payment online (review P0.5). Đơn CONFIRMED vẫn poll nếu còn PENDING.
   useEffect(() => {
     if (!order?.id) return;
-    const onlinePayment = order.payments?.find((p: any) => p.provider !== "WALLET");
+    const onlinePayment = order.payments?.find(
+      (p: any) => p.provider !== "WALLET",
+    );
     const onlineProvider = onlinePayment?.provider;
-    const hasPendingOnline = order.payments?.some((p: any) => p.status === "PENDING" && p.provider !== "WALLET");
+    const hasPendingOnline = order.payments?.some(
+      (p: any) => p.status === "PENDING" && p.provider !== "WALLET",
+    );
     const stillUnpaid =
       ["BANK_TRANSFER", "VNPAY", "MOMO"].includes(onlineProvider) &&
       hasPendingOnline &&
-      !["PAID", "PROCESSING", "SHIPPING", "COMPLETED", "DELIVERED", "CANCELED", "FAILED", "REFUNDED"].includes(order.status);
+      ![
+        "PAID",
+        "PROCESSING",
+        "SHIPPING",
+        "COMPLETED",
+        "DELIVERED",
+        "CANCELED",
+        "FAILED",
+        "REFUNDED",
+      ].includes(order.status);
     if (!stillUnpaid) return;
 
     let attempts = 0;
@@ -163,7 +234,15 @@ export default function OrderDetailPage() {
         const fresh = (res as any)?.id ? res : (res as any)?.data || res;
         if (fresh?.status && fresh.status !== order.status) {
           setOrder(fresh);
-          if (["PAID", "PROCESSING", "CONFIRMED", "COMPLETED", "DELIVERED"].includes(fresh.status)) {
+          if (
+            [
+              "PAID",
+              "PROCESSING",
+              "CONFIRMED",
+              "COMPLETED",
+              "DELIVERED",
+            ].includes(fresh.status)
+          ) {
             toast.success("Thanh toán thành công! Cảm ơn bạn đã mua hàng.", {
               duration: 6000,
             });
@@ -217,7 +296,9 @@ export default function OrderDetailPage() {
     return (
       <div className="min-h-[60vh] flex flex-col items-center justify-center py-20 gap-3">
         <Loader2 className="h-8 w-8 animate-spin text-primary" />
-        <p className="text-sm font-medium text-muted-foreground">Đang tải chi tiết đơn hàng...</p>
+        <p className="text-sm font-medium text-muted-foreground">
+          Đang tải chi tiết đơn hàng...
+        </p>
       </div>
     );
   }
@@ -227,8 +308,12 @@ export default function OrderDetailPage() {
       <div className="max-w-md mx-auto py-16 px-4">
         <Card className="p-8 text-center border-border bg-card">
           <Package className="h-12 w-12 text-muted-foreground mx-auto mb-3" />
-          <h2 className="text-lg font-bold text-foreground mb-1">Không tìm thấy đơn hàng</h2>
-          <p className="text-sm text-muted-foreground mb-6">Đơn hàng không tồn tại hoặc đã bị xóa.</p>
+          <h2 className="text-lg font-bold text-foreground mb-1">
+            Không tìm thấy đơn hàng
+          </h2>
+          <p className="text-sm text-muted-foreground mb-6">
+            Đơn hàng không tồn tại hoặc đã bị xóa.
+          </p>
           <Link href="/profile/orders">
             <Button variant="outline" className="rounded-xl">
               <ArrowLeft className="w-4 h-4 mr-2" />
@@ -253,10 +338,14 @@ export default function OrderDetailPage() {
     : "Vừa đặt gần đây";
 
   const items = order.items || [];
-  const totalItemsCount = items.reduce((sum: number, item: any) => sum + (item.quantity || 1), 0);
+  const totalItemsCount = items.reduce(
+    (sum: number, item: any) => sum + (item.quantity || 1),
+    0,
+  );
   const subtotal = items.reduce(
-    (sum: number, item: any) => sum + Number(item.price || 0) * (item.quantity || 1),
-    0
+    (sum: number, item: any) =>
+      sum + Number(item.price || 0) * (item.quantity || 1),
+    0,
   );
   // Shop đang freeship toàn bộ (server lưu shippingFee = 0) nên fallback cũng là 0
   const shippingFee = Number(order.shippingFee || 0);
@@ -265,7 +354,9 @@ export default function OrderDetailPage() {
   const walletPaid = Number(
     order.payments?.find((p: any) => p.provider === "WALLET")?.amount || 0,
   );
-  const finalTotal = Number(order.total || subtotal + shippingFee - discountAmount);
+  const finalTotal = Number(
+    order.total || subtotal + shippingFee - discountAmount,
+  );
 
   // Thông tin giao hàng
   const address = (() => {
@@ -284,22 +375,51 @@ export default function OrderDetailPage() {
     address.ward,
     address.district,
     address.province,
-  ].filter(Boolean).join(", ");
-  const payment = order.payments?.find((p: any) => p.provider !== "WALLET") || order.payments?.[0];
+  ]
+    .filter(Boolean)
+    .join(", ");
+  const payment =
+    order.payments?.find((p: any) => p.provider !== "WALLET") ||
+    order.payments?.[0];
   const assignedShipper = order.assignedShipper;
   const latestRefund = refunds?.[0];
   const hasRefund = refunds.length > 0 || order.status === "REFUNDED";
-  const refundSummary = order.status === "REFUNDED"
-    ? { label: "Đã hoàn tiền", tone: "success" as const, description: latestRefund ? `Đã hoàn ${formatPrice(Number(latestRefund.amount || 0))} qua ${refundChannelName((latestRefund as any).channel)}.` : "Đơn hàng đã hoàn tiền thành công." }
-    : latestRefund?.status === "COMPLETED"
-    ? { label: "Đã hoàn tiền", tone: "success" as const, description: `Đã hoàn ${formatPrice(Number(latestRefund.amount || 0))} qua ${refundChannelName((latestRefund as any).channel)}.` }
-    : latestRefund?.status === "APPROVED"
-    ? { label: "Đã duyệt hoàn tiền", tone: "info" as const, description: `Yêu cầu hoàn ${formatPrice(Number(latestRefund.amount || 0))} đã được duyệt, đang chờ xử lý hoàn tất.` }
-    : latestRefund?.status === "PENDING"
-    ? { label: "Chờ duyệt hoàn tiền", tone: "warning" as const, description: `Yêu cầu hoàn ${formatPrice(Number(latestRefund.amount || 0))} đang chờ MegaMart xét duyệt.` }
-    : latestRefund?.status === "REJECTED"
-    ? { label: "Đã từ chối hoàn tiền", tone: "destructive" as const, description: latestRefund.reviewedNote || "Yêu cầu hoàn tiền đã bị từ chối." }
-    : null;
+  const refundSummary =
+    order.status === "REFUNDED"
+      ? {
+          label: "Đã hoàn tiền",
+          tone: "success" as const,
+          description: latestRefund
+            ? `Đã hoàn ${formatPrice(Number(latestRefund.amount || 0))} qua ${refundChannelName((latestRefund as any).channel)}.`
+            : "Đơn hàng đã hoàn tiền thành công.",
+        }
+      : latestRefund?.status === "COMPLETED"
+        ? {
+            label: "Đã hoàn tiền",
+            tone: "success" as const,
+            description: `Đã hoàn ${formatPrice(Number(latestRefund.amount || 0))} qua ${refundChannelName((latestRefund as any).channel)}.`,
+          }
+        : latestRefund?.status === "APPROVED"
+          ? {
+              label: "Đã duyệt hoàn tiền",
+              tone: "info" as const,
+              description: `Yêu cầu hoàn ${formatPrice(Number(latestRefund.amount || 0))} đã được duyệt, đang chờ xử lý hoàn tất.`,
+            }
+          : latestRefund?.status === "PENDING"
+            ? {
+                label: "Chờ duyệt hoàn tiền",
+                tone: "warning" as const,
+                description: `Yêu cầu hoàn ${formatPrice(Number(latestRefund.amount || 0))} đang chờ MegaMart xét duyệt.`,
+              }
+            : latestRefund?.status === "REJECTED"
+              ? {
+                  label: "Đã từ chối hoàn tiền",
+                  tone: "destructive" as const,
+                  description:
+                    latestRefund.reviewedNote ||
+                    "Yêu cầu hoàn tiền đã bị từ chối.",
+                }
+              : null;
 
   const PAYMENT_PROVIDER_NAMES: Record<string, string> = {
     COD: paymentProviderName("COD"),
@@ -322,11 +442,12 @@ export default function OrderDetailPage() {
   const isCod = payment?.provider === "COD" || payment?.provider === "OTHER";
   const canShowShipping =
     !["CANCELED", "FAILED"].includes(order.status) && (isCod || isPaid);
-  const paymentBadge = payment?.status === "REFUNDED" || order.status === "REFUNDED"
-    ? { label: "Đã hoàn tiền", variant: "success" as const }
-    : isPaid
-    ? { label: "Đã thanh toán", variant: "success" as const }
-    : { label: "Chưa thanh toán", variant: "warning" as const };
+  const paymentBadge =
+    payment?.status === "REFUNDED" || order.status === "REFUNDED"
+      ? { label: "Đã hoàn tiền", variant: "success" as const }
+      : isPaid
+        ? { label: "Đã thanh toán", variant: "success" as const }
+        : { label: "Chưa thanh toán", variant: "warning" as const };
 
   // Hiện QR chuyển khoản khi đơn trả bằng BANK_TRANSFER mà chưa thanh toán xong
   const showVietQr =
@@ -334,8 +455,24 @@ export default function OrderDetailPage() {
     Boolean(order.code) &&
     !isPaid &&
     !["CANCELED", "FAILED", "REFUNDED"].includes(order.status);
-  // P1.3: MoMo chưa có API tạo QR động -> hiện card hướng dẫn thủ công với
-  // nội dung ORD{code} để webhook/bank-note vẫn match được khi đối soát tay.
+  // MoMo QR: tạo giao dịch qua API (sandbox/production hoặc mock khi MOMO_MOCK=true)
+  const showMomoQr =
+    payment?.provider === "MOMO" &&
+    ["PENDING", "FAILED"].includes(payment?.status) &&
+    !["CANCELED", "REFUNDED"].includes(order.status);
+  const handleCreateMomo = async () => {
+    setMomoLoading(true);
+    try {
+      const { createMoMoPayment } = await import("@/lib/paymentApi");
+      const res: any = await createMoMoPayment(order.id);
+      setMomoPayment(res);
+      toast.success("Đã tạo giao dịch MoMo QR");
+    } catch (e: any) {
+      toast.error(getErrorMessage(e, "Không tạo được giao dịch MoMo"));
+    } finally {
+      setMomoLoading(false);
+    }
+  };  // nội dung ORD{code} để webhook/bank-note vẫn match được khi đối soát tay.
   const showMomoManual =
     payment?.provider === "MOMO" &&
     Boolean(order.code) &&
@@ -354,11 +491,17 @@ export default function OrderDetailPage() {
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
         <div className="space-y-1.5">
           <div className="flex items-center gap-2 text-xs text-muted-foreground">
-            <Link href="/profile" className="hover:text-primary transition-colors">
+            <Link
+              href="/profile"
+              className="hover:text-primary transition-colors"
+            >
               Tài khoản
             </Link>
             <span>›</span>
-            <Link href="/profile/orders" className="hover:text-primary transition-colors">
+            <Link
+              href="/profile/orders"
+              className="hover:text-primary transition-colors"
+            >
               Đơn hàng
             </Link>
             <span>›</span>
@@ -380,7 +523,9 @@ export default function OrderDetailPage() {
             </Badge>
           </div>
 
-          <p className="text-xs sm:text-sm text-muted-foreground">{formattedOrderTime}</p>
+          <p className="text-xs sm:text-sm text-muted-foreground">
+            {formattedOrderTime}
+          </p>
         </div>
 
         {/* Nút Cần hỗ trợ góc trên bên phải */}
@@ -388,7 +533,9 @@ export default function OrderDetailPage() {
           <Button
             variant="outline"
             size="sm"
-            onClick={() => toast.info("Đội ngũ CSKH MegaMart hỗ trợ qua Hotline: 1900 1234")}
+            onClick={() =>
+              toast.info("Đội ngũ CSKH MegaMart hỗ trợ qua Hotline: 1900 1234")
+            }
             className="rounded-xl h-9 px-3.5 text-xs font-semibold border-border gap-1.5 hover:bg-muted"
           >
             <HelpCircle className="w-4 h-4 text-primary" />
@@ -401,19 +548,33 @@ export default function OrderDetailPage() {
       <OrderTrackingStepper status={order.status} createdAt={order.createdAt} />
 
       {refundSummary && (
-        <Card className={`rounded-2xl border p-4 shadow-sm ${refundSummary.tone === "success" ? "border-emerald-200 bg-emerald-50" : refundSummary.tone === "warning" ? "border-amber-200 bg-amber-50" : refundSummary.tone === "destructive" ? "border-red-200 bg-red-50" : "border-blue-200 bg-blue-50"}`}>
+        <Card
+          className={`rounded-2xl border p-4 shadow-sm ${refundSummary.tone === "success" ? "border-emerald-200 bg-emerald-50" : refundSummary.tone === "warning" ? "border-amber-200 bg-amber-50" : refundSummary.tone === "destructive" ? "border-red-200 bg-red-50" : "border-blue-200 bg-blue-50"}`}
+        >
           <div className="flex items-start gap-3">
-            <div className={`mt-0.5 flex h-9 w-9 shrink-0 items-center justify-center rounded-full ${refundSummary.tone === "success" ? "bg-emerald-600 text-white" : refundSummary.tone === "warning" ? "bg-amber-500 text-white" : refundSummary.tone === "destructive" ? "bg-red-600 text-white" : "bg-blue-600 text-white"}`}>
+            <div
+              className={`mt-0.5 flex h-9 w-9 shrink-0 items-center justify-center rounded-full ${refundSummary.tone === "success" ? "bg-emerald-600 text-white" : refundSummary.tone === "warning" ? "bg-amber-500 text-white" : refundSummary.tone === "destructive" ? "bg-red-600 text-white" : "bg-blue-600 text-white"}`}
+            >
               <RotateCcw className="h-4 w-4" />
             </div>
             <div className="min-w-0">
               <div className="flex flex-wrap items-center gap-2">
-                <p className="text-sm font-extrabold text-foreground">{refundSummary.label}</p>
-                {latestRefund?.status && <Badge variant={refundSummary.tone}>{refundStatusName(latestRefund.status)}</Badge>}
+                <p className="text-sm font-extrabold text-foreground">
+                  {refundSummary.label}
+                </p>
+                {latestRefund?.status && (
+                  <Badge variant={refundSummary.tone}>
+                    {refundStatusName(latestRefund.status)}
+                  </Badge>
+                )}
               </div>
-              <p className="mt-1 text-xs leading-relaxed text-muted-foreground">{refundSummary.description}</p>
+              <p className="mt-1 text-xs leading-relaxed text-muted-foreground">
+                {refundSummary.description}
+              </p>
               {(latestRefund as any)?.failureReason && (
-                <p className="mt-2 rounded-lg border border-amber-300 bg-white/70 px-3 py-2 text-[11px] text-amber-800">{(latestRefund as any).failureReason}</p>
+                <p className="mt-2 rounded-lg border border-amber-300 bg-white/70 px-3 py-2 text-[11px] text-amber-800">
+                  {(latestRefund as any).failureReason}
+                </p>
               )}
             </div>
           </div>
@@ -436,7 +597,10 @@ export default function OrderDetailPage() {
             <div className="flex items-center gap-3">
               <div className="relative h-14 w-14 overflow-hidden rounded-full border-2 border-orange-200 bg-orange-50">
                 <Image
-                  src={assignedShipper.avatarUrl || "/images/placeholder-product.svg"}
+                  src={
+                    assignedShipper.avatarUrl ||
+                    "/images/placeholder-product.svg"
+                  }
                   alt={assignedShipper.name || "Shipper MegaMart"}
                   fill
                   sizes="56px"
@@ -445,20 +609,34 @@ export default function OrderDetailPage() {
                 />
               </div>
               <div>
-                <p className="text-[11px] font-bold uppercase tracking-wider text-[#ff4d00]">Nhân viên giao hàng MegaMart</p>
-                <p className="text-base font-extrabold text-foreground">{assignedShipper.name || "Shipper MegaMart"}</p>
-                <p className="text-xs text-muted-foreground">Biển số xe: <span className="font-semibold text-foreground">{assignedShipper.vehiclePlate || "Đang cập nhật"}</span></p>
+                <p className="text-[11px] font-bold uppercase tracking-wider text-[#ff4d00]">
+                  Nhân viên giao hàng MegaMart
+                </p>
+                <p className="text-base font-extrabold text-foreground">
+                  {assignedShipper.name || "Shipper MegaMart"}
+                </p>
+                <p className="text-xs text-muted-foreground">
+                  Biển số xe:{" "}
+                  <span className="font-semibold text-foreground">
+                    {assignedShipper.vehiclePlate || "Đang cập nhật"}
+                  </span>
+                </p>
               </div>
             </div>
             <div className="flex flex-wrap gap-2">
               {assignedShipper.phone && (
                 <a href={`tel:${assignedShipper.phone}`}>
-                  <Button size="sm" className="gap-1.5 rounded-xl bg-[#ff4d00] hover:bg-[#d94100]">
+                  <Button
+                    size="sm"
+                    className="gap-1.5 rounded-xl bg-[#ff4d00] hover:bg-[#d94100]"
+                  >
                     <Phone className="h-4 w-4" /> Gọi shipper
                   </Button>
                 </a>
               )}
-              <Badge variant="info" className="h-9 rounded-xl px-3">Đã phân công</Badge>
+              <Badge variant="info" className="h-9 rounded-xl px-3">
+                Đã phân công
+              </Badge>
             </div>
           </div>
         </Card>
@@ -514,9 +692,13 @@ export default function OrderDetailPage() {
                         </Link>
 
                         <p className="text-xs text-muted-foreground mt-1">
-                          SKU: <span className="text-foreground">{item.variant?.sku || "N/A"}</span>
+                          SKU:{" "}
+                          <span className="text-foreground">
+                            {item.variant?.sku || "N/A"}
+                          </span>
                           {item.variant?.attributes &&
-                            visibleAttributes(item.variant.attributes).length > 0 && (
+                            visibleAttributes(item.variant.attributes).length >
+                              0 && (
                               <span>
                                 {" "}
                                 | Phân loại:{" "}
@@ -528,14 +710,24 @@ export default function OrderDetailPage() {
                         </p>
 
                         <div className="flex items-center gap-3 mt-2 text-sm font-semibold">
-                          <span className="text-primary">{formatPrice(Number(item.price))}</span>
-                          <span className="text-muted-foreground font-normal text-xs">x {item.quantity}</span>
+                          <span className="text-primary">
+                            {formatPrice(Number(item.price))}
+                          </span>
+                          <span className="text-muted-foreground font-normal text-xs">
+                            x {item.quantity}
+                          </span>
                         </div>
-                        {(order.serials || []).filter((s: any) => s.variantId === item.variantId).length > 0 && (
+                        {(order.serials || []).filter(
+                          (s: any) => s.variantId === item.variantId,
+                        ).length > 0 && (
                           <div className="flex flex-wrap items-center gap-1 mt-1.5">
-                            <span className="text-[11px] text-muted-foreground">Serial BH:</span>
+                            <span className="text-[11px] text-muted-foreground">
+                              Serial BH:
+                            </span>
                             {(order.serials || [])
-                              .filter((s: any) => s.variantId === item.variantId)
+                              .filter(
+                                (s: any) => s.variantId === item.variantId,
+                              )
                               .map((s: any) => (
                                 <span
                                   key={s.id}
@@ -600,10 +792,19 @@ export default function OrderDetailPage() {
               </div>
 
               <div className="space-y-1 text-xs sm:text-sm">
-                <p className="font-bold text-foreground">{address.fullName || order.user?.name || "Khách hàng"}</p>
-                <p className="text-muted-foreground">{address.phone || "0901234567"}</p>
+                <p className="font-bold text-foreground">
+                  {address.fullName || order.user?.name || "Khách hàng"}
+                </p>
+                <p className="text-muted-foreground">
+                  {address.phone || "0901234567"}
+                </p>
                 <p className="text-muted-foreground leading-relaxed pt-1">
-                  {[address.address, address.ward, address.district, address.province]
+                  {[
+                    address.address,
+                    address.ward,
+                    address.district,
+                    address.province,
+                  ]
                     .filter(Boolean)
                     .join(", ") || "Địa chỉ mặc định khách hàng cung cấp"}
                 </p>
@@ -620,7 +821,9 @@ export default function OrderDetailPage() {
               <div className="space-y-2 text-xs sm:text-sm">
                 <div className="flex items-center justify-between">
                   <span className="font-semibold text-foreground">
-                    {PAYMENT_PROVIDER_NAMES[payment?.provider || ""] || payment?.provider || "VNPAY"}
+                    {PAYMENT_PROVIDER_NAMES[payment?.provider || ""] ||
+                      payment?.provider ||
+                      "VNPAY"}
                   </span>
                   <Badge
                     variant={paymentBadge.variant}
@@ -636,8 +839,13 @@ export default function OrderDetailPage() {
                 </p>
                 {latestRefund && (
                   <p className="text-[11px] text-muted-foreground">
-                    Hoàn tiền: <span className="font-semibold text-foreground">{refundStatusName(latestRefund.status)}</span>
-                    {(latestRefund as any).channel ? ` · ${refundChannelName((latestRefund as any).channel)}` : ""}
+                    Hoàn tiền:{" "}
+                    <span className="font-semibold text-foreground">
+                      {refundStatusName(latestRefund.status)}
+                    </span>
+                    {(latestRefund as any).channel
+                      ? ` · ${refundChannelName((latestRefund as any).channel)}`
+                      : ""}
                   </p>
                 )}
               </div>
@@ -646,39 +854,136 @@ export default function OrderDetailPage() {
 
           {/* QR chuyển khoản SePay/VietQR - chỉ hiện khi đơn BANK_TRANSFER chưa thanh toán */}
           {showVietQr && (
-            <VietQrPayCard orderCode={order.code} amount={Math.max(0, finalTotal - walletPaid)} createdAt={order.createdAt} />
+            <VietQrPayCard
+              orderCode={order.code}
+              amount={Math.max(0, finalTotal - walletPaid)}
+              createdAt={order.createdAt}
+            />
           )}
 
-          {/* MoMo thủ công: chưa tích hợp MoMo API, hướng dẫn khách ghi đúng nội dung ORD */}
-          {showMomoManual && (
+          {/* MoMo QR động (API sandbox/production) + hướng dẫn thủ công fallback */}
+          {showMomoQr && (
+            <Card className="border border-pink-200 bg-pink-50/60 rounded-2xl p-5 shadow-sm space-y-3">
+              <div className="flex items-center justify-between gap-2">
+                <div className="flex items-center gap-2 font-bold text-foreground text-sm">
+                  <div className="w-5 h-5 rounded bg-[#A50064] flex items-center justify-center text-white text-[10px] font-bold">
+                    Mo
+                  </div>
+                  <span>Thanh toán MoMo QR</span>
+                </div>
+                <Button
+                  size="sm"
+                  disabled={momoLoading}
+                  onClick={() => void handleCreateMomo()}
+                  className="bg-[#A50064] hover:bg-[#8a0053] text-white"
+                >
+                  {momoLoading ? "Đang tạo..." : momoPayment ? "Tạo lại QR" : "Tạo mã QR MoMo"}
+                </Button>
+              </div>
+              {momoPayment ? (
+                <div className="space-y-2 text-xs">
+                  <div className="flex flex-wrap gap-3 items-center">
+                    {momoPayment.qrCodeUrl && (
+                      <img
+                        src={momoPayment.qrCodeUrl}
+                        alt="QR MoMo"
+                        className="h-40 w-40 rounded-lg border bg-white object-contain"
+                      />
+                    )}
+                    <div className="space-y-1">
+                      <p>
+                        Mã giao dịch:{" "}
+                        <span className="font-mono font-semibold">
+                          {momoPayment.requestId}
+                        </span>
+                      </p>
+                      <p>Số tiền: <b>{formatPrice(Math.max(0, finalTotal - walletPaid))}</b></p>
+                      {momoPayment.payUrl && (
+                        <a
+                          className="text-[#A50064] font-semibold underline"
+                          href={momoPayment.payUrl}
+                          target="_blank"
+                          rel="noreferrer"
+                        >
+                          Mở trang thanh toán MoMo
+                        </a>
+                      )}
+                      {momoPayment.mock && (
+                        <p className="text-muted-foreground">
+                          (Môi trường demo: MOMO_MOCK=true)
+                        </p>
+                      )}
+                    </div>
+                  </div>
+                </div>
+              ) : (
+                <p className="text-xs text-muted-foreground">
+                  Bấm “Tạo mã QR MoMo” để lấy mã QR và liên kết thanh toán; hệ
+                  thống tự ghi nhận qua IPN khi thanh toán thành công.
+                </p>
+              )}
+            </Card>
+          )}
+          {showMomoManual && !momoPayment && (
             <Card className="border border-pink-200 bg-pink-50/60 rounded-2xl p-5 shadow-sm space-y-3">
               <div className="flex items-center gap-2 font-bold text-foreground text-sm">
-                <div className="w-5 h-5 rounded bg-[#A50064] flex items-center justify-center text-white text-[10px] font-bold">Mo</div>
+                <div className="w-5 h-5 rounded bg-[#A50064] flex items-center justify-center text-white text-[10px] font-bold">
+                  Mo
+                </div>
                 <span>Thanh toán MoMo (thủ công)</span>
               </div>
               <p className="text-xs text-muted-foreground leading-relaxed">
-                Chuyển đúng số tiền <span className="font-bold text-foreground">{formatPrice(Math.max(0, finalTotal - walletPaid))}</span> tới MoMo <span className="font-bold text-foreground">{process.env.NEXT_PUBLIC_MOMO_PHONE || process.env.NEXT_PUBLIC_MOMO_ACCOUNT || "shop (xem Zalo/CSKH 1900 1234)"}</span> và ghi nội dung <span className="font-mono font-bold text-primary">{order.code}</span> để hệ thống đối soát. Sau khi chuyển, đơn sẽ tự chuyển sang đã thanh toán trong vài phút.
+                Chuyển đúng số tiền{" "}
+                <span className="font-bold text-foreground">
+                  {formatPrice(Math.max(0, finalTotal - walletPaid))}
+                </span>{" "}
+                tới MoMo{" "}
+                <span className="font-bold text-foreground">
+                  {process.env.NEXT_PUBLIC_MOMO_PHONE ||
+                    process.env.NEXT_PUBLIC_MOMO_ACCOUNT ||
+                    "shop (xem Zalo/CSKH 1900 1234)"}
+                </span>{" "}
+                và ghi nội dung{" "}
+                <span className="font-mono font-bold text-primary">
+                  {order.code}
+                </span>{" "}
+                để hệ thống đối soát. Sau khi chuyển, đơn sẽ tự chuyển sang đã
+                thanh toán trong vài phút.
               </p>
-              <p className="text-[11px] text-muted-foreground">Cần hỗ trợ? Gọi CSKH 1900 1234 kèm mã đơn #{order.code}.</p>
+              <p className="text-[11px] text-muted-foreground">
+                Cần hỗ trợ? Gọi CSKH 1900 1234 kèm mã đơn #{order.code}.
+              </p>
             </Card>
           )}
 
           {/* VNPay thanh toán lại khi user tắt tab trước redirect */}
           {showVnpayRepay && (
             <Card className="border border-blue-200 bg-blue-50/60 rounded-2xl p-5 shadow-sm space-y-3">
-              <p className="text-sm font-bold text-foreground">Đơn VNPay chưa thanh toán</p>
-              <p className="text-xs text-muted-foreground">Bạn đã thoát trang VNPay trước khi hoàn tất. Bấm bên dưới để lấy link thanh toán mới (link cũ hết hạn sau 15 phút).</p>
+              <p className="text-sm font-bold text-foreground">
+                Đơn VNPay chưa thanh toán
+              </p>
+              <p className="text-xs text-muted-foreground">
+                Bạn đã thoát trang VNPay trước khi hoàn tất. Bấm bên dưới để lấy
+                link thanh toán mới (link cũ hết hạn sau 15 phút).
+              </p>
               <Button
                 className="w-full h-10 rounded-xl text-xs font-bold"
                 onClick={async () => {
                   try {
-                    const { createVNPayPayment } = await import("@/lib/paymentApi");
+                    const { createVNPayPayment } = await import(
+                      "@/lib/paymentApi"
+                    );
                     const res: any = await createVNPayPayment(order.id);
                     const url = res?.data?.paymentUrl || res?.paymentUrl;
                     if (url) window.location.href = url;
-                    else toast.error("Không tạo được link thanh toán, thử lại sau");
+                    else
+                      toast.error(
+                        "Không tạo được link thanh toán, thử lại sau",
+                      );
                   } catch (e: any) {
-                    toast.error(getErrorMessage(e, "Không tạo được link thanh toán"));
+                    toast.error(
+                      getErrorMessage(e, "Không tạo được link thanh toán"),
+                    );
                   }
                 }}
               >
@@ -697,22 +1002,32 @@ export default function OrderDetailPage() {
                 <Truck className="w-4 h-4 text-primary" />
                 <span>Shipper phụ trách</span>
               </div>
-              
+
               <div className="flex items-center gap-3">
                 <div className="relative h-12 w-12 rounded-full overflow-hidden border border-border bg-muted shrink-0">
                   <Image
-                    src={order.assignedShipper.avatarUrl || "/images/placeholder-product.svg"}
+                    src={
+                      order.assignedShipper.avatarUrl ||
+                      "/images/placeholder-product.svg"
+                    }
                     alt="Shipper"
                     fill
                     className="object-cover"
                   />
                 </div>
                 <div className="min-w-0 flex-1">
-                  <p className="font-bold text-foreground truncate">{order.assignedShipper.name || "Shipper MegaMart"}</p>
+                  <p className="font-bold text-foreground truncate">
+                    {order.assignedShipper.name || "Shipper MegaMart"}
+                  </p>
                   <div className="flex items-center gap-1.5 text-xs text-muted-foreground mt-0.5">
                     <Phone className="w-3 h-3" />
-                    <a href={`tel:${order.assignedShipper.phone || order.assignedShipper.shipperProfile?.phone}`} className="hover:text-primary transition-colors font-medium">
-                      {order.assignedShipper.phone || order.assignedShipper.shipperProfile?.phone || "Đang cập nhật"}
+                    <a
+                      href={`tel:${order.assignedShipper.phone || order.assignedShipper.shipperProfile?.phone}`}
+                      className="hover:text-primary transition-colors font-medium"
+                    >
+                      {order.assignedShipper.phone ||
+                        order.assignedShipper.shipperProfile?.phone ||
+                        "Đang cập nhật"}
                     </a>
                   </div>
                 </div>
@@ -720,10 +1035,19 @@ export default function OrderDetailPage() {
 
               <div className="bg-muted/50 rounded-xl p-3 space-y-2 text-xs">
                 <p className="text-muted-foreground">
-                  <span className="font-semibold text-foreground">Phương tiện:</span> {order.assignedShipper.shipperProfile?.vehicleType || "Xe máy"}
+                  <span className="font-semibold text-foreground">
+                    Phương tiện:
+                  </span>{" "}
+                  {order.assignedShipper.shipperProfile?.vehicleType ||
+                    "Xe máy"}
                 </p>
                 <p className="text-muted-foreground">
-                  <span className="font-semibold text-foreground">Biển số:</span> {order.assignedShipper.vehiclePlate || order.assignedShipper.shipperProfile?.vehiclePlate || "Đang cập nhật"}
+                  <span className="font-semibold text-foreground">
+                    Biển số:
+                  </span>{" "}
+                  {order.assignedShipper.vehiclePlate ||
+                    order.assignedShipper.shipperProfile?.vehiclePlate ||
+                    "Đang cập nhật"}
                 </p>
               </div>
 
@@ -742,8 +1066,12 @@ export default function OrderDetailPage() {
                     size="sm"
                     className="w-full h-9 mt-3 rounded-xl text-xs font-bold border-primary/20 text-primary hover:bg-primary/5 gap-1.5"
                     onClick={() => {
-                      const { lat, lng } = order.shippingMetadata.currentLocation;
-                      window.open(`https://www.google.com/maps?q=${lat},${lng}`, "_blank");
+                      const { lat, lng } =
+                        order.shippingMetadata.currentLocation;
+                      window.open(
+                        `https://www.google.com/maps?q=${lat},${lng}`,
+                        "_blank",
+                      );
                     }}
                   >
                     <MapPin className="w-3.5 h-3.5" />
@@ -755,21 +1083,29 @@ export default function OrderDetailPage() {
           )}
 
           <Card className="border border-border bg-card rounded-2xl p-5 sm:p-6 shadow-sm space-y-5">
-            <h2 className="text-lg font-bold text-foreground">Tổng quan đơn hàng</h2>
+            <h2 className="text-lg font-bold text-foreground">
+              Tổng quan đơn hàng
+            </h2>
 
             <div className="space-y-3 text-sm">
               <div className="flex justify-between items-center text-muted-foreground">
                 <span>Tạm tính ({totalItemsCount} sản phẩm)</span>
-                <span className="font-medium text-foreground">{formatPrice(subtotal)}</span>
+                <span className="font-medium text-foreground">
+                  {formatPrice(subtotal)}
+                </span>
               </div>
 
               <div className="flex justify-between items-center text-muted-foreground">
                 <span>Phí vận chuyển</span>
                 <span>
                   {shippingFee === 0 ? (
-                    <span className="font-semibold text-[var(--success)]">Miễn phí</span>
+                    <span className="font-semibold text-[var(--success)]">
+                      Miễn phí
+                    </span>
                   ) : (
-                    <span className="font-medium text-foreground">{formatPrice(shippingFee)}</span>
+                    <span className="font-medium text-foreground">
+                      {formatPrice(shippingFee)}
+                    </span>
                   )}
                 </span>
               </div>
@@ -784,7 +1120,9 @@ export default function OrderDetailPage() {
               {vatAmount > 0 && (
                 <div className="flex justify-between items-center text-muted-foreground">
                   <span>Thuế VAT</span>
-                  <span className="font-medium text-foreground">{formatPrice(vatAmount)}</span>
+                  <span className="font-medium text-foreground">
+                    {formatPrice(vatAmount)}
+                  </span>
                 </div>
               )}
 
@@ -798,8 +1136,12 @@ export default function OrderDetailPage() {
               <div className="border-t border-border pt-4">
                 <div className="flex items-baseline justify-between">
                   <div>
-                    <span className="font-bold text-base text-foreground block">Tổng tiền</span>
-                    <span className="text-xs text-muted-foreground">(Đã bao gồm VAT)</span>
+                    <span className="font-bold text-base text-foreground block">
+                      Tổng tiền
+                    </span>
+                    <span className="text-xs text-muted-foreground">
+                      (Đã bao gồm VAT)
+                    </span>
                   </div>
                   <div className="text-right">
                     <span className="text-2xl font-black text-primary tracking-tight block">
@@ -833,7 +1175,11 @@ export default function OrderDetailPage() {
                   disabled={completing}
                   className="w-full h-11 rounded-xl text-xs font-bold bg-emerald-600 hover:bg-emerald-700 text-white shadow-sm"
                 >
-                  {completing ? <Loader2 className="w-4 h-4 mr-2 animate-spin" /> : <CheckCircle2 className="w-4 h-4 mr-2" />}
+                  {completing ? (
+                    <Loader2 className="w-4 h-4 mr-2 animate-spin" />
+                  ) : (
+                    <CheckCircle2 className="w-4 h-4 mr-2" />
+                  )}
                   Đã nhận được hàng
                 </Button>
                 <Button
@@ -847,19 +1193,71 @@ export default function OrderDetailPage() {
               </div>
             )}
 
-            {/* Yêu cầu hoàn tiền khi COMPLETED hoặc FAILED */}
-            {["COMPLETED", "FAILED"].includes(order.status) && isPaid && refunds.length === 0 && (
-              <div className="pt-2">
-                <Button
-                  variant="outline"
-                  onClick={() => setRefundOpen(true)}
-                  className="w-full h-10 rounded-xl text-xs font-semibold border-border hover:bg-muted"
-                >
-                  <RotateCcw className="w-3.5 h-3.5 mr-1.5 text-muted-foreground" />
-                  Yêu cầu hoàn tiền
-                </Button>
+            {/* Yêu cầu đổi hàng khi đã giao/hoàn thành */}
+            {["DELIVERED", "COMPLETED"].includes(order.status) &&
+              !exchanges.some((e) =>
+                ["REQUESTED", "APPROVED", "RECEIVED", "SHIPPED"].includes(
+                  e.status,
+                ),
+              ) && (
+                <div className="pt-2">
+                  <Button
+                    variant="outline"
+                    disabled={exchangeSubmitting}
+                    onClick={() => void handleRequestExchange()}
+                    className="w-full h-10 rounded-xl text-xs font-semibold border-border hover:bg-muted"
+                  >
+                    <RefreshCw className="w-3.5 h-3.5 mr-1.5 text-muted-foreground" />
+                    {exchangeSubmitting
+                      ? "Đang gửi..."
+                      : "Yêu cầu đổi hàng cùng loại"}
+                  </Button>
+                </div>
+              )}
+            {exchanges.length > 0 && (
+              <div className="pt-3 border-t border-border space-y-2">
+                <div className="flex items-center gap-1.5 text-xs font-bold text-foreground">
+                  <RefreshCw className="w-3.5 h-3.5 text-primary" />
+                  <span>Yêu cầu đổi hàng ({exchanges.length})</span>
+                </div>
+                {exchanges.map((ex: any) => (
+                  <div
+                    key={ex.id}
+                    className="rounded-lg border p-2 text-xs flex items-center justify-between gap-2"
+                  >
+                    <span>
+                      {ex.code} · {ex.reason}
+                      {ex.replacementOrder
+                        ? ` · đơn thay thế ${ex.replacementOrder.code}`
+                        : ""}
+                    </span>
+                    <Badge variant="secondary">{ex.status}</Badge>
+                  </div>
+                ))}
               </div>
             )}
+
+            {/* Yêu cầu hoàn tiền khi COMPLETED hoặc FAILED */}
+            {["DELIVERED", "COMPLETED", "FAILED", "CANCELED"].includes(
+              order.status,
+            ) &&
+              isPaid &&
+              !refunds.some((r) =>
+                ["PENDING", "APPROVED", "PROCESSING", "EXECUTED"].includes(
+                  r.status,
+                ),
+              ) && (
+                <div className="pt-2">
+                  <Button
+                    variant="outline"
+                    onClick={() => setRefundOpen(true)}
+                    className="w-full h-10 rounded-xl text-xs font-semibold border-border hover:bg-muted"
+                  >
+                    <RotateCcw className="w-3.5 h-3.5 mr-1.5 text-muted-foreground" />
+                    Yêu cầu hoàn tiền
+                  </Button>
+                </div>
+              )}
 
             {/* Trạng thái yêu cầu hoàn tiền nếu đã tạo */}
             {refunds.length > 0 && (
@@ -869,21 +1267,45 @@ export default function OrderDetailPage() {
                   <span>Yêu cầu hoàn tiền ({refunds.length})</span>
                 </div>
                 {refunds.map((r) => (
-                  <div key={r.id} className="rounded-xl bg-muted/40 p-3 text-xs space-y-1 border border-border">
+                  <div
+                    key={r.id}
+                    className="rounded-xl bg-muted/40 p-3 text-xs space-y-1 border border-border"
+                  >
                     <div className="flex items-center justify-between">
                       <span className="font-bold text-foreground">
-                        {new Intl.NumberFormat("vi-VN", { style: "currency", currency: "VND" }).format(Number(r.amount))} · {refundMethodName(r.method)}{(r as any).channel ? ` · ${refundChannelName((r as any).channel)}` : ""}
+                        {new Intl.NumberFormat("vi-VN", {
+                          style: "currency",
+                          currency: "VND",
+                        }).format(Number(r.amount))}{" "}
+                        · {refundMethodName(r.method)}
+                        {(r as any).channel
+                          ? ` · ${refundChannelName((r as any).channel)}`
+                          : ""}
                       </span>
-                      <Badge variant={r.status === "COMPLETED" ? "success" : r.status === "REJECTED" ? "destructive" : "warning"}>
+                      <Badge
+                        variant={
+                          r.status === "COMPLETED"
+                            ? "success"
+                            : r.status === "REJECTED"
+                              ? "destructive"
+                              : "warning"
+                        }
+                      >
                         {refundStatusName(r.status)}
                       </Badge>
                     </div>
-                    <p className="text-muted-foreground text-[11px] leading-relaxed">{r.reason}</p>
+                    <p className="text-muted-foreground text-[11px] leading-relaxed">
+                      {r.reason}
+                    </p>
                     {(r as any).failureReason && (
-                      <p className="text-[11px] text-amber-700 bg-amber-50 border border-amber-200 rounded-lg px-2 py-1">{(r as any).failureReason}</p>
+                      <p className="text-[11px] text-amber-700 bg-amber-50 border border-amber-200 rounded-lg px-2 py-1">
+                        {(r as any).failureReason}
+                      </p>
                     )}
                     {r.reviewedNote && (
-                      <p className="text-[10px] text-muted-foreground italic pt-0.5">Phản hồi: {r.reviewedNote}</p>
+                      <p className="text-[10px] text-muted-foreground italic pt-0.5">
+                        Phản hồi: {r.reviewedNote}
+                      </p>
                     )}
                   </div>
                 ))}
@@ -915,13 +1337,16 @@ export default function OrderDetailPage() {
               Yêu cầu hoàn tiền đơn #{order?.code}
             </DialogTitle>
             <DialogDescription>
-              MegaMart sẽ xem xét yêu cầu và liên hệ hoàn tiền theo phương thức phù hợp.
+              MegaMart sẽ xem xét yêu cầu và liên hệ hoàn tiền theo phương thức
+              phù hợp.
             </DialogDescription>
           </DialogHeader>
 
           <div className="space-y-4 py-2 text-xs">
             <div className="space-y-1.5">
-              <label className="font-bold text-foreground">Lý do hoàn tiền / Trả hàng *</label>
+              <label className="font-bold text-foreground">
+                Lý do hoàn tiền / Trả hàng *
+              </label>
               <textarea
                 value={refundReason}
                 onChange={(e) => setRefundReason(e.target.value)}
@@ -931,7 +1356,9 @@ export default function OrderDetailPage() {
             </div>
 
             <div className="space-y-1.5">
-              <label className="font-bold text-foreground">Phương thức nhận hoàn tiền</label>
+              <label className="font-bold text-foreground">
+                Phương thức nhận hoàn tiền
+              </label>
               <select
                 value={refundMethod}
                 onChange={(e) => setRefundMethod(e.target.value)}
@@ -939,16 +1366,28 @@ export default function OrderDetailPage() {
               >
                 <option value="WALLET">Hoàn vào Ví MegaMart (nhận ngay)</option>
                 <option value="MANUAL">Thỏa thuận với CSKH</option>
-                <option value="BANK_TRANSFER">Chuyển khoản qua số tài khoản</option>
-                <option value="ORIGINAL_GATEWAY">Hoàn về ví / thẻ ban đầu (VNPay/MoMo)</option>
+                <option value="BANK_TRANSFER">
+                  Chuyển khoản qua số tài khoản
+                </option>
+                <option value="ORIGINAL_GATEWAY">
+                  Hoàn về ví / thẻ ban đầu (VNPay/MoMo)
+                </option>
               </select>
             </div>
           </div>
 
           <DialogFooter>
-            <Button variant="outline" onClick={() => setRefundOpen(false)}>Hủy</Button>
-            <Button onClick={handleCreateRefund} disabled={refundSubmitting} className="font-bold">
-              {refundSubmitting && <Loader2 className="w-4 h-4 mr-2 animate-spin" />}
+            <Button variant="outline" onClick={() => setRefundOpen(false)}>
+              Hủy
+            </Button>
+            <Button
+              onClick={handleCreateRefund}
+              disabled={refundSubmitting}
+              className="font-bold"
+            >
+              {refundSubmitting && (
+                <Loader2 className="w-4 h-4 mr-2 animate-spin" />
+              )}
               Gửi yêu cầu
             </Button>
           </DialogFooter>

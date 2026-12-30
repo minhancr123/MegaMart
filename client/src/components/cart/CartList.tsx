@@ -4,7 +4,13 @@ import { CartListProps } from "@/interfaces/product";
 import { CartItem } from "./CartItem";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
-import { ShoppingBag, ArrowRight, ShieldCheck, ArrowLeft, Loader2 } from "lucide-react";
+import {
+  ShoppingBag,
+  ArrowRight,
+  ShieldCheck,
+  ArrowLeft,
+  Loader2,
+} from "lucide-react";
 import { useRouter } from "next/navigation";
 import { useState, useEffect, useRef } from "react";
 import { removeCartItem, updateQuantityChange } from "@/lib/cartApi";
@@ -41,12 +47,17 @@ export const CartList = ({ cart: initialCart }: CartListProps) => {
   const feeSeq = useRef(0);
 
   const items = currentCart?.data?.items || [];
-  const totalItemsCount = items.reduce((acc: number, item: any) => acc + (item.quantity || 1), 0);
+  const totalItemsCount = items.reduce(
+    (acc: number, item: any) => acc + (item.quantity || 1),
+    0,
+  );
   const subtotal = items.reduce((total: number, item: any) => {
     const price = Number(item.variant?.salePrice || item.variant?.price || 0);
     return total + price * item.quantity;
   }, 0);
-  const hasGhnCodes = Boolean(defaultAddress?.districtId && defaultAddress?.wardCode);
+  const hasGhnCodes = Boolean(
+    defaultAddress?.districtId && defaultAddress?.wardCode,
+  );
 
   useEffect(() => {
     if (!user?.id) {
@@ -80,11 +91,14 @@ export const CartList = ({ cart: initialCart }: CartListProps) => {
     const seq = ++feeSeq.current;
     setFeeLoading(true);
     setFeeError(false);
-    // Cùng công thức với checkout: mỗi món ~500g, kẹp 300g–20000g
-    const weight = Math.min(20000, Math.max(300, totalItemsCount * 500));
-    calculateGhnFee({ toDistrictId: Number(districtId), toWardCode: String(wardCode), weight, insuranceValue: subtotal })
+    calculateGhnFee({
+      cartId: currentCart?.data?.id,
+      toDistrictId: Number(districtId),
+      toWardCode: String(wardCode),
+    })
       .then((q) => {
-        if (alive && seq === feeSeq.current) setShippingFee(Number(q?.fee || 0));
+        if (alive && seq === feeSeq.current)
+          setShippingFee(Number(q?.fee || 0));
       })
       .catch(() => {
         // GHN lỗi thì không được hiện "Miễn phí" — để cờ lỗi cho UI hiện "Tính khi thanh toán"
@@ -99,7 +113,12 @@ export const CartList = ({ cart: initialCart }: CartListProps) => {
     return () => {
       alive = false;
     };
-  }, [defaultAddress?.districtId, defaultAddress?.wardCode, totalItemsCount, subtotal]);
+  }, [
+    defaultAddress?.districtId,
+    defaultAddress?.wardCode,
+    totalItemsCount,
+    subtotal,
+  ]);
 
   if (!currentCart) {
     return (
@@ -116,7 +135,7 @@ export const CartList = ({ cart: initialCart }: CartListProps) => {
         ...currentCart?.data,
         items:
           currentCart?.data?.items?.map((item: any) =>
-            item.id === itemId ? { ...item, quantity } : item
+            item.id === itemId ? { ...item, quantity } : item,
           ) || [],
       },
     };
@@ -131,7 +150,11 @@ export const CartList = ({ cart: initialCart }: CartListProps) => {
         toast.success(resObj?.message || "Cập nhật số lượng thành công");
       } else {
         setOptimisticCart(currentCart);
-        toast.error(typeof res === "string" ? res : (resObj?.message || "Cập nhật số lượng thất bại"));
+        toast.error(
+          typeof res === "string"
+            ? res
+            : resObj?.message || "Cập nhật số lượng thất bại",
+        );
       }
     } catch (error) {
       console.error("Failed to update quantity:", error);
@@ -149,7 +172,8 @@ export const CartList = ({ cart: initialCart }: CartListProps) => {
       data: {
         ...currentCart?.data,
         items:
-          currentCart?.data?.items?.filter((item: any) => item.id !== itemId) || [],
+          currentCart?.data?.items?.filter((item: any) => item.id !== itemId) ||
+          [],
       },
     };
     setOptimisticCart(updatedCart);
@@ -157,13 +181,18 @@ export const CartList = ({ cart: initialCart }: CartListProps) => {
     setIsUpdating(true);
     try {
       const result = await removeCartItem(itemId);
-      const resObj = typeof result === "object" && result !== null ? (result as any) : null;
+      const resObj =
+        typeof result === "object" && result !== null ? (result as any) : null;
       if (resObj?.success) {
         await refreshCart();
         toast.success(resObj?.message || "Đã xóa sản phẩm khỏi giỏ hàng");
       } else {
         setOptimisticCart(originalCart);
-        toast.error(typeof result === "string" ? result : (resObj?.message || "Xóa sản phẩm thất bại"));
+        toast.error(
+          typeof result === "string"
+            ? result
+            : resObj?.message || "Xóa sản phẩm thất bại",
+        );
       }
     } catch (error) {
       console.error("Failed to remove item:", error);
@@ -192,7 +221,8 @@ export const CartList = ({ cart: initialCart }: CartListProps) => {
               Giỏ hàng của bạn đang trống
             </h2>
             <p className="text-sm text-muted-foreground mb-6 max-w-sm">
-              Hãy khám phá hàng ngàn sản phẩm điện máy và gia dụng chính hãng tại MegaMart!
+              Hãy khám phá hàng ngàn sản phẩm điện máy và gia dụng chính hãng
+              tại MegaMart!
             </p>
             <Button
               onClick={() => router.push("/products")}
@@ -208,7 +238,9 @@ export const CartList = ({ cart: initialCart }: CartListProps) => {
   }
 
   return (
-    <div className={`space-y-6 pb-20 md:pb-6 ${isUpdating ? "opacity-75 pointer-events-none" : ""}`}>
+    <div
+      className={`space-y-6 pb-20 md:pb-6 ${isUpdating ? "opacity-75 pointer-events-none" : ""}`}
+    >
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 lg:gap-8">
         {/* Danh sách sản phẩm (Bên trái) */}
         <div className="lg:col-span-8 space-y-4">
@@ -236,7 +268,6 @@ export const CartList = ({ cart: initialCart }: CartListProps) => {
               ))}
             </CardContent>
           </Card>
-
         </div>
 
         {/* Cột Tóm tắt Đơn hàng (Bên phải - Desktop Sticky) */}
@@ -254,7 +285,9 @@ export const CartList = ({ cart: initialCart }: CartListProps) => {
               <div className="space-y-3 text-sm">
                 <div className="flex justify-between items-center text-muted-foreground">
                   <span>Tạm tính ({totalItemsCount} sản phẩm)</span>
-                  <span className="font-medium text-foreground">{formatPrice(subtotal)}</span>
+                  <span className="font-medium text-foreground">
+                    {formatPrice(subtotal)}
+                  </span>
                 </div>
 
                 <div className="flex justify-between items-center text-muted-foreground">
@@ -262,31 +295,43 @@ export const CartList = ({ cart: initialCart }: CartListProps) => {
                     Phí vận chuyển (GHN)
                     {hasGhnCodes && defaultAddress && (
                       <span className="block text-[11px]">
-                        Giao đến: {[defaultAddress.ward, defaultAddress.district].filter(Boolean).join(", ")}
+                        Giao đến:{" "}
+                        {[defaultAddress.ward, defaultAddress.district]
+                          .filter(Boolean)
+                          .join(", ")}
                       </span>
                     )}
                   </span>
                   <span>
                     {feeLoading ? (
                       <span className="inline-flex items-center gap-1.5 font-medium text-foreground">
-                        <Loader2 className="h-3.5 w-3.5 animate-spin" /> Đang tính...
+                        <Loader2 className="h-3.5 w-3.5 animate-spin" /> Đang
+                        tính...
                       </span>
                     ) : hasGhnCodes && !feeError ? (
                       shippingFee === 0 ? (
-                        <span className="font-semibold text-[var(--success)]">Miễn phí</span>
+                        <span className="font-semibold text-[var(--success)]">
+                          Miễn phí
+                        </span>
                       ) : (
-                        <span className="font-medium text-foreground">{formatPrice(shippingFee)}</span>
+                        <span className="font-medium text-foreground">
+                          {formatPrice(shippingFee)}
+                        </span>
                       )
                     ) : (
-                      <span className="font-medium text-foreground">Tính khi thanh toán</span>
+                      <span className="font-medium text-foreground">
+                        Tính khi thanh toán
+                      </span>
                     )}
                   </span>
                 </div>
-
               </div>
 
               {/* Thanh tiến trình Freeship chuẩn Stitch */}
-              <FreeshipProgress subtotal={subtotal} threshold={FREESHIP_THRESHOLD} />
+              <FreeshipProgress
+                subtotal={subtotal}
+                threshold={FREESHIP_THRESHOLD}
+              />
 
               <div className="border-t border-border pt-4">
                 <div className="flex items-baseline justify-between">

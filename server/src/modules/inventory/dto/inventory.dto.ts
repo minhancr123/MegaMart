@@ -9,9 +9,33 @@ import {
 import { ApiProperty, ApiPropertyOptional } from "@nestjs/swagger";
 import { Type } from "class-transformer";
 
+export class RecordSupplierPaymentDto {
+  @ApiProperty({ description: "Số tiền thanh toán NCC (VND)" })
+  @IsInt()
+  @Min(1)
+  amount: number;
+
+  @ApiProperty({ description: "Mã chứng từ/chuyển khoản" })
+  @IsString()
+  reference: string;
+
+  @ApiPropertyOptional({ description: "Ghi chú" })
+  @IsOptional()
+  @IsString()
+  note?: string;
+}
+
 // ============== WAREHOUSE DTOs ==============
 
 export class CreateWarehouseDto {
+  @IsOptional()
+  @IsInt()
+  @Min(1)
+  ghnDistrictId?: number;
+  @IsOptional()
+  @IsInt()
+  @Min(1)
+  ghnShopId?: number;
   @ApiProperty({ description: "Tên kho" })
   @IsString()
   name: string;
@@ -37,6 +61,14 @@ export class CreateWarehouseDto {
 }
 
 export class UpdateWarehouseDto {
+  @IsOptional()
+  @IsInt()
+  @Min(1)
+  ghnDistrictId?: number;
+  @IsOptional()
+  @IsInt()
+  @Min(1)
+  ghnShopId?: number;
   @ApiPropertyOptional()
   @IsOptional()
   @IsString()

@@ -40,6 +40,12 @@ function buildService(appliedMarks: any[] = []) {
 }
 
 describe("VoucherGovernanceService", () => {
+  beforeEach(() => {
+    jest.useFakeTimers().setSystemTime(new Date("2026-09-17T00:00:00Z"));
+  });
+  afterEach(() => {
+    jest.useRealTimers();
+  });
   it("list proposals + cờ applied", async () => {
     const out = await buildService().listProposals();
     expect(out).toHaveLength(1);

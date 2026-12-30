@@ -1,0 +1,49 @@
+{
+  "mode": "Actual method bodies, dependencies mocked; no live DB/network",
+  "results": [
+    {
+      "probe": "Unverified discount, no voucher",
+      "observed": {
+        "total": 0,
+        "discount": 140000,
+        "status": "PAID",
+        "userId": "buyer",
+        "shippingFee": 30000
+      }
+    },
+    {
+      "probe": "Buyer checks out victim cart",
+      "observed": {
+        "total": 140000,
+        "discount": 0,
+        "status": "PENDING",
+        "userId": "buyer",
+        "shippingFee": 30000
+      }
+    },
+    {
+      "probe": "GHN error trusts client fee 0",
+      "observed": {
+        "total": 110000,
+        "discount": 0,
+        "status": "PENDING",
+        "userId": "buyer",
+        "shippingFee": 0
+      }
+    },
+    {
+      "probe": "Webhook missing credentials while secrets configured",
+      "observed": {
+        "processed": 1,
+        "code": 200
+      }
+    },
+    {
+      "probe": "Concurrent wallet credits 100 + 200 from balance 0 (mock interleaving)",
+      "observed": {
+        "balance": 200,
+        "expected": 300
+      }
+    }
+  ]
+}

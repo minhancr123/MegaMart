@@ -36,6 +36,7 @@ export default function NewPurchaseOrderPage() {
   const [supplierId, setSupplierId] = useState("");
   const [warehouseId, setWarehouseId] = useState("");
   const [expectedDate, setExpectedDate] = useState("");
+  const [overReceiptTolerancePercent, setOverReceiptTolerancePercent] = useState("0");
   const [notes, setNotes] = useState("");
   const [items, setItems] = useState<PoItem[]>([]);
 
@@ -107,6 +108,10 @@ export default function NewPurchaseOrderPage() {
         warehouseId,
         expectedDate: expectedDate || undefined,
         notes: notes || undefined,
+        overReceiptTolerancePercent: Math.min(
+          100,
+          Math.max(0, Number(overReceiptTolerancePercent) || 0),
+        ),
         items: items.map((i) => ({
           variantId: i.variantId,
           orderedQty: i.orderedQty,
@@ -170,6 +175,18 @@ export default function NewPurchaseOrderPage() {
             <div className="space-y-2">
               <Label>Ngày mong về hàng</Label>
               <Input type="date" value={expectedDate} onChange={(e) => setExpectedDate(e.target.value)} />
+            </div>
+            <div className="space-y-2">
+              <Label>Dung sai nhận dư (%)</Label>
+              <Input
+                type="number"
+                min={0}
+                max={100}
+                step="0.1"
+                value={overReceiptTolerancePercent}
+                onChange={(e) => setOverReceiptTolerancePercent(e.target.value)}
+                placeholder="0 = không cho nhận dư"
+              />
             </div>
             <div className="space-y-2">
               <Label>Ghi chú</Label>

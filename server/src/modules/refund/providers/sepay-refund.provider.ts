@@ -1,4 +1,4 @@
-import { Injectable, Logger } from "@nestjs/common";
+import { Injectable } from "@nestjs/common";
 import { ConfigService } from "@nestjs/config";
 import { PrismaService } from "src/prismaClient/prisma.service";
 import {
@@ -7,102 +7,65 @@ import {
   RefundResult,
 } from "../interfaces/refund-provider.interface";
 
-/**
- * SePay Refund API v2: POST {BASE}/v2/transactions/{id}/refund + X-Idempotency-Key.
- * - SEPAY_REFUND_ENABLED=false -> bỏ qua round-trip, fallback MANUAL ngay.
- * - SEPAY_REFUND_MOCK_SUCCESS=true (dev) -> giả lập COMPLETED để test luồng tự động.
- * - Bắt riêng 422/unsupported_bank + lỗi mạng -> fallback MANUAL, không văng 500.
+/** SePay API v2: Bearer token, refund_amount, and only status=succeeded is final.
+ * Contract: https://developer.sepay.vn/vi/sepay-api/v2/hoan-tien/hoan-tien-giao-dich
  */
 @Injectable()
 export class SepayRefundProvider implements IRefundProvider {
   readonly code = "SEPAY" as const;
-  private readonly logger = new Logger(SepayRefundProvider.name);
-
   constructor(
     private readonly config: ConfigService,
     private readonly prisma: PrismaService,
   ) {}
-
-  canHandle(order: any, _request: any): boolean {
-    const providers = (order?.payments || []).map((p: any) =>
-      String(p?.provider),
-    );
-    return providers.includes("BANK_TRANSFER");
+  canHandle(order: any) {
+    return order?.payments?.some((p: any) => p.provider === "BANK_TRANSFER");
   }
 
-  private toManualFallback(reason: string, raw?: any): RefundResult {
+  private uncertain(
+    reason: string,
+    rawResponse?: any,
+    externalRefundId?: string,
+  ): RefundResult {
+    return {
+      ok: false,
+      status: "PROCESSING",
+      channel: "SEPAY",
+      failureReason: reason,
+      rawResponse: rawResponse || { uncertain: true },
+      externalRefundId,
+    };
+  }
+  private manual(reason: string, request: any): RefundResult {
+    // A lease recovered after a crash may already have paid. Never switch that to manual.
+    if (request.resumed || request.externalRefundId)
+      return this.uncertain(
+        reason,
+        request.rawResponse,
+        request.externalRefundId,
+      );
     return {
       ok: false,
       status: "APPROVED",
       channel: "MANUAL",
       needsManualFallback: true,
       failureReason: reason,
-      rawResponse: raw,
     };
   }
 
-  /** Trích transaction gốc: Payment.raw (webhook đã lưu) -> fallback query SePay GET /v2/transactions. */
-  private async resolveOriginTransactionId(
-    order: any,
-  ): Promise<{ id: string | null; raw: any }> {
-    const payments = order?.payments || [];
-    for (const p of payments) {
-      try {
-        const raw = typeof p?.raw === "string" ? JSON.parse(p.raw) : p?.raw;
-        const cand =
-          raw?.id ||
-          raw?.transaction_id ||
-          raw?.transactionId ||
-          raw?.referenceCode ||
-          raw?.reference_code ||
-          null;
-        if (cand) return { id: String(cand), raw };
-      } catch {
-        /* raw string không parse được -> thử tiếp */
-      }
-    }
-    // Fallback: query SePay theo mã đơn (best-effort, không chặn luồng)
-    try {
-      const base =
-        this.config.get<string>("SEPAY_API_BASE_URL") ||
-        "https://userapi.sepay.vn";
-      const key = this.config.get<string>("SEPAY_API_KEY");
-      if (!key) return { id: null, raw: null };
-      const ctrl = new AbortController();
-      const t = setTimeout(() => ctrl.abort(), 8000);
-      const res = await fetch(
-        `${base}/v2/transactions?reference=${encodeURIComponent(order.code)}`,
-        {
-          headers: { Authorization: `Apikey ${key}` },
-          signal: ctrl.signal,
-        },
-      ).finally(() => clearTimeout(t));
-      const json: any = await res.json().catch(() => null);
-      const first = json?.data?.[0] || json?.transactions?.[0] || json?.[0];
-      const cand = first?.id || first?.transaction_id || null;
-      return { id: cand ? String(cand) : null, raw: json };
-    } catch (e: any) {
-      this.logger.warn(`Resolve SePay origin tx failed: ${e?.message}`);
-      return { id: null, raw: null };
-    }
-  }
-
-  async refund(ctx: RefundContext): Promise<RefundResult> {
-    const { request, order } = ctx;
+  async refund({ request, order }: RefundContext): Promise<RefundResult> {
     const enabled =
-      String(
-        this.config.get("SEPAY_REFUND_ENABLED") || "false",
-      ).toLowerCase() === "true";
-    if (!enabled) {
-      return this.toManualFallback(
-        "Hoàn tự động qua SePay đang tắt (SEPAY_REFUND_ENABLED=false). Chuyển sang hoàn thủ công",
+      typeof (request as any)?.runtimeEnabled === "boolean"
+        ? (request as any).runtimeEnabled
+        : String(this.config.get("SEPAY_REFUND_ENABLED")) === "true";
+    if (!enabled)
+      return this.manual(
+        "Kênh SePay tự động đang tắt; cần đối soát hoàn thủ công.",
+        request,
       );
-    }
-    const mockOk =
-      String(
-        this.config.get("SEPAY_REFUND_MOCK_SUCCESS") || "false",
-      ).toLowerCase() === "true";
-    if (mockOk) {
+    if (
+      this.config.get("SEPAY_REFUND_MOCK_SUCCESS") === "true" &&
+      process.env.NODE_ENV !== "production"
+    ) {
       return {
         ok: true,
         status: "COMPLETED",
@@ -111,84 +74,119 @@ export class SepayRefundProvider implements IRefundProvider {
         rawResponse: { mocked: true },
       };
     }
-
-    const { id: originId, raw: originRaw } =
-      await this.resolveOriginTransactionId(order);
-    if (!originId) {
-      return this.toManualFallback(
-        "Không tìm thấy giao dịch gốc SePay để hoàn tự động. Chuyển sang hoàn thủ công",
-        originRaw,
+    const token = this.config.get<string>("SEPAY_API_TOKEN");
+    const bankAccountId = this.config.get<string>("SEPAY_BANK_ACCOUNT_ID");
+    if (!token || !bankAccountId)
+      return this.manual(
+        "Thiếu API Token hoặc UUID tài khoản SePay v2.",
+        request,
       );
-    }
-
-    // X-Idempotency-Key: refund-{orderCode}-{seq}, <= 100 ký tự
-    const seq = String(request.id || "").slice(-6);
-    let idemKey = `refund-${order.code}-${seq}`;
-    if (idemKey.length > 100) idemKey = idemKey.slice(0, 100);
-
+    const bankPayment = order.payments?.find(
+      (p: any) =>
+        p.provider === "BANK_TRANSFER" &&
+        ["PAID", "REFUNDED"].includes(p.status),
+    );
+    let raw: any;
     try {
-      const base =
-        this.config.get<string>("SEPAY_API_BASE_URL") ||
-        "https://userapi.sepay.vn";
-      const key = this.config.get<string>("SEPAY_API_KEY");
-      const ctrl = new AbortController();
-      const t = setTimeout(() => ctrl.abort(), 15000);
-      const res = await fetch(
-        `${base}/v2/transactions/${encodeURIComponent(originId)}/refund`,
-        {
-          method: "POST",
-          headers: {
-            "Content-Type": "application/json",
-            Authorization: `Apikey ${key}`,
-            "X-Idempotency-Key": idemKey,
-          },
-          body: JSON.stringify({
-            amount: Number(request.amount || 0),
-            reason: String(request.reason || "").slice(0, 500),
-          }),
-          signal: ctrl.signal,
+      raw =
+        typeof bankPayment?.raw === "string"
+          ? JSON.parse(bankPayment.raw)
+          : bankPayment?.raw;
+    } catch {
+      raw = null;
+    }
+    const originId =
+      request.rawResponse?.originTransactionId ||
+      raw?.id ||
+      raw?.transaction_id;
+    if (!originId)
+      return this.manual(
+        "Chưa xác minh được ID giao dịch thu gốc; không tìm gần đúng theo mã đơn.",
+        request,
+      );
+    const base = (
+      this.config.get<string>("SEPAY_API_BASE_URL") ||
+      "https://userapi.sepay.vn"
+    ).replace(/\/$/, "");
+    const externalRefundId = request.externalRefundId;
+    const path = externalRefundId
+      ? `/v2/bank-accounts/${encodeURIComponent(bankAccountId)}/refunds/${encodeURIComponent(externalRefundId)}`
+      : `/v2/transactions/${encodeURIComponent(String(originId))}/refund`;
+    try {
+      const res = await fetch(base + path, {
+        method: externalRefundId ? "GET" : "POST",
+        headers: {
+          Authorization: `Bearer ${token}`,
+          "Content-Type": "application/json",
+          ...(!externalRefundId
+            ? {
+                "X-Idempotency-Key":
+                  request.idempotencyKey || `refund-${request.id}`,
+              }
+            : {}),
         },
-      ).finally(() => clearTimeout(t));
+        ...(!externalRefundId
+          ? { body: JSON.stringify({ refund_amount: Number(request.amount) }) }
+          : {}),
+        signal: AbortSignal.timeout(15000),
+      });
       const json: any = await res.json().catch(() => null);
-
-      if (res.ok) {
-        const extId = json?.id || json?.refund_id || json?.data?.id || null;
+      const data = json?.data;
+      const id = data?.refund_id || externalRefundId;
+      const rawResponse = {
+        originTransactionId: String(originId),
+        response: json || {},
+        uncertain: true,
+      };
+      if (
+        res.ok &&
+        json?.status === "success" &&
+        data?.status === "succeeded" &&
+        Number(data.amount) === Number(request.amount) &&
+        data.currency === "VND"
+      ) {
         return {
           ok: true,
           status: "COMPLETED",
           channel: "SEPAY",
-          externalRefundId: extId ? String(extId) : undefined,
-          rawResponse: json,
+          externalRefundId: id,
+          rawResponse: { ...rawResponse, uncertain: false },
         };
       }
-      const bodyStr = JSON.stringify(json || {});
-      const isUnsupported =
-        res.status === 422 ||
-        /unsupported_bank/i.test(bodyStr) ||
-        /unsupported/i.test(bodyStr);
-      if (isUnsupported) {
-        return this.toManualFallback(
-          `Ngân hàng chưa hỗ trợ hoàn tự động qua SePay (${res.status} unsupported_bank). Chuyển sang hoàn thủ công`,
-          { status: res.status, body: json },
-        );
+      if (res.ok && ["failed", "rejected"].includes(data?.status))
+        return {
+          ok: false,
+          status: "FAILED",
+          channel: "SEPAY",
+          externalRefundId: id,
+          failureReason: `SePay đã trả kết quả cuối: ${data.status}`,
+          rawResponse: { ...rawResponse, uncertain: false },
+        };
+      const code = json?.error_code || json?.error?.code;
+      if (
+        res.status === 422 &&
+        ["unsupported_bank", "not_available"].includes(code) &&
+        !request.resumed &&
+        !externalRefundId
+      ) {
+        return {
+          ...this.manual(
+            `SePay từ chối trước khi chuyển tiền: ${code}`,
+            request,
+          ),
+          rawResponse: { ...rawResponse, uncertain: false },
+        };
       }
-      // Lỗi khác (500/timeout...): giữ APPROVED để admin đối soát, không cộng sổ bừa
-      return this.toManualFallback(
-        `SePay trả lỗi ${res.status}. Chuyển sang hoàn thủ công để đối soát`,
-        {
-          status: res.status,
-          body: json,
-        },
+      return this.uncertain(
+        `SePay chưa xác nhận tiền đã hoàn (${data?.status || code || res.status}). Giữ hạn mức và đối soát cùng khóa.`,
+        rawResponse,
+        id,
       );
-    } catch (e: any) {
-      const msg =
-        e?.name === "AbortError"
-          ? "SePay timeout"
-          : e?.message || "Lỗi mạng SePay";
-      this.logger.warn(`SePay refund network error ${request.id}: ${msg}`);
-      return this.toManualFallback(
-        `Gọi SePay thất bại (${msg}). Chuyển sang hoàn thủ công`,
-        { error: msg },
+    } catch (error) {
+      return this.uncertain(
+        `Chưa rõ kết quả SePay: ${(error as Error).message}. Không chuyển tay trước khi đối soát.`,
+        { originTransactionId: String(originId), uncertain: true },
+        externalRefundId,
       );
     }
   }

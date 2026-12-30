@@ -44,7 +44,6 @@ export class AddressService {
   // Create new address
   async createAddress(createAddressDto: CreateAddressDto) {
     const { userId, isDefault, ...addressData } = createAddressDto;
-    console.log("Address Data :" + createAddressDto.userId);
     // If this is default address, unset other defaults
     if (isDefault) {
       await this.prisma.address.updateMany({

@@ -1,9 +1,11 @@
-import axiosClient from './axiosClient';
-import { VariantAttributes, PaginationMeta } from '@/interfaces/product';
+import axiosClient from "./axiosClient";
+import { VariantAttributes, PaginationMeta } from "@/interfaces/product";
 
 // ============== TYPES ==============
 
 export interface Warehouse {
+  ghnDistrictId?: number;
+  ghnShopId?: number;
   id: string;
   name: string;
   code: string;
@@ -19,11 +21,11 @@ export interface Warehouse {
 }
 
 export enum PurchaseOrderStatus {
-  DRAFT = 'DRAFT',
-  SENT = 'SENT',
-  PARTIAL = 'PARTIAL',
-  COMPLETED = 'COMPLETED',
-  CANCELLED = 'CANCELLED',
+  DRAFT = "DRAFT",
+  SENT = "SENT",
+  PARTIAL = "PARTIAL",
+  COMPLETED = "COMPLETED",
+  CANCELLED = "CANCELLED",
 }
 
 export interface PurchaseOrderItem {
@@ -52,6 +54,7 @@ export interface PurchaseOrder {
   expectedDate?: string;
   notes?: string;
   totalAmount?: number;
+  overReceiptTolerancePercent?: number;
   createdBy: string;
   createdAt: string;
   confirmedAt?: string;
@@ -231,22 +234,22 @@ export interface WarehouseInventory {
 }
 
 export enum StockMovementType {
-  IMPORT = 'IMPORT',
-  EXPORT = 'EXPORT',
-  TRANSFER_IN = 'TRANSFER_IN',
-  TRANSFER_OUT = 'TRANSFER_OUT',
-  ADJUSTMENT = 'ADJUSTMENT',
-  RETURN = 'RETURN',
-  DAMAGE = 'DAMAGE',
-  SALE = 'SALE',
-  RESERVE = 'RESERVE',
-  RELEASE = 'RELEASE',
+  IMPORT = "IMPORT",
+  EXPORT = "EXPORT",
+  TRANSFER_IN = "TRANSFER_IN",
+  TRANSFER_OUT = "TRANSFER_OUT",
+  ADJUSTMENT = "ADJUSTMENT",
+  RETURN = "RETURN",
+  DAMAGE = "DAMAGE",
+  SALE = "SALE",
+  RESERVE = "RESERVE",
+  RELEASE = "RELEASE",
 }
 
 export enum StockMovementStatus {
-  PENDING = 'PENDING',
-  COMPLETED = 'COMPLETED',
-  CANCELLED = 'CANCELLED',
+  PENDING = "PENDING",
+  COMPLETED = "COMPLETED",
+  CANCELLED = "CANCELLED",
 }
 
 export interface StockMovementItem {
@@ -305,7 +308,29 @@ export interface StockMovement {
 
 // ============== DTOs ==============
 
+export interface SupplierPayableEntry {
+  id: string;
+  supplierId: string;
+  purchaseOrderId?: string | null;
+  stockMovementId?: string | null;
+  type: string;
+  amount: number;
+  reference?: string | null;
+  note?: string | null;
+  createdBy: string;
+  createdAt: string;
+}
+
+export interface SupplierPayablesResult {
+  supplierId: string;
+  balance: number;
+  entries: SupplierPayableEntry[];
+  meta?: { page: number; limit: number; total: number; totalPages: number };
+}
+
 export interface CreateWarehouseDto {
+  ghnDistrictId?: number;
+  ghnShopId?: number;
   name: string;
   code: string;
   address?: string;
@@ -372,76 +397,142 @@ export interface StockMovementQueryParams {
 export const inventoryApi = {
   // Warehouses
   getWarehouses: (includeInactive = false) =>
-    axiosClient.get<Warehouse[]>(`/inventory/warehouses?includeInactive=${includeInactive}`),
-  
+    axiosClient.get<Warehouse[]>(
+      `/inventory/warehouses?includeInactive=${includeInactive}`,
+    ),
+
   getWarehouse: (id: string) =>
     axiosClient.get<Warehouse>(`/inventory/warehouses/${id}`),
-  
+
   createWarehouse: (data: CreateWarehouseDto) =>
-    axiosClient.post<Warehouse>('/inventory/warehouses', data),
-  
+    axiosClient.post<Warehouse>("/inventory/warehouses", data),
+
   updateWarehouse: (id: string, data: Partial<CreateWarehouseDto>) =>
     axiosClient.put<Warehouse>(`/inventory/warehouses/${id}`, data),
-  
+
   deleteWarehouse: (id: string) =>
     axiosClient.delete(`/inventory/warehouses/${id}`),
 
   // Suppliers
   getSuppliers: (includeInactive = false) =>
-    axiosClient.get<Supplier[]>(`/inventory/suppliers?includeInactive=${includeInactive}`),
-  
+    axiosClient.get<Supplier[]>(
+      `/inventory/suppliers?includeInactive=${includeInactive}`,
+    ),
+
   getSupplier: (id: string) =>
     axiosClient.get<Supplier>(`/inventory/suppliers/${id}`),
-  
+
   createSupplier: (data: CreateSupplierDto) =>
-    axiosClient.post<Supplier>('/inventory/suppliers', data),
-  
+    axiosClient.post<Supplier>("/inventory/suppliers", data),
+
   updateSupplier: (id: string, data: Partial<CreateSupplierDto>) =>
     axiosClient.put<Supplier>(`/inventory/suppliers/${id}`, data),
-  
+
   deleteSupplier: (id: string) =>
     axiosClient.delete(`/inventory/suppliers/${id}`),
+
+  getSupplierPayables: (
+    supplierId: string,
+    params?: {
+      page?: number;
+      limit?: number;
+      type?: string;
+      search?: string;
+      from?: string;
+      to?: string;
+    },
+  ) => {
+    const q = new URLSearchParams();
+    if (params) {
+      Object.entries(params).forEach(([k, v]) => {
+        if (v !== undefined && v !== "") q.append(k, String(v));
+      });
+    }
+    const qs = q.toString();
+    return axiosClient.get<SupplierPayablesResult>(
+      `/inventory/suppliers/${supplierId}/payables${qs ? `?${qs}` : ""}`,
+    );
+  },
+
+  exportSupplierPayablesCsv: async (
+    supplierId: string,
+    params?: { type?: string; search?: string; from?: string; to?: string },
+  ): Promise<Blob> => {
+    const q = new URLSearchParams();
+    if (params) {
+      Object.entries(params).forEach(([k, v]) => {
+        if (v !== undefined && v !== "") q.append(k, String(v));
+      });
+    }
+    const qs = q.toString();
+    const res: any = await axiosClient.get(
+      `/inventory/suppliers/${supplierId}/payables/export${qs ? `?${qs}` : ""}`,
+      { responseType: "blob" },
+    );
+    return res instanceof Blob ? res : new Blob([res], { type: "text/csv" });
+  },
+
+  recordSupplierPayment: (
+    supplierId: string,
+    data: { amount: number; reference: string; note?: string },
+  ) =>
+    axiosClient.post(
+      `/inventory/suppliers/${supplierId}/payables/payments`,
+      data,
+    ),
 
   // Inventory
   getInventory: (params?: InventoryQueryParams) => {
     const queryParams = new URLSearchParams();
     if (params) {
       Object.entries(params).forEach(([key, value]) => {
-        if (value !== undefined && value !== '') {
+        if (value !== undefined && value !== "") {
           queryParams.append(key, String(value));
         }
       });
     }
-    return axiosClient.get<{ data: WarehouseInventory[]; meta: PaginationMeta }>(
-      `/inventory/stock?${queryParams.toString()}`
-    );
+    return axiosClient.get<{
+      data: WarehouseInventory[];
+      meta: PaginationMeta;
+    }>(`/inventory/stock?${queryParams.toString()}`);
   },
 
   getLowStock: (warehouseId?: string) =>
     axiosClient.get<WarehouseInventory[]>(
-      `/inventory/stock/low${warehouseId ? `?warehouseId=${warehouseId}` : ''}`
+      `/inventory/stock/low${warehouseId ? `?warehouseId=${warehouseId}` : ""}`,
     ),
 
   getStats: (warehouseId?: string) =>
-    axiosClient.get<{ totalItems: number; lowStockCount: number; totalValue: number }>(
-      `/inventory/stock/stats${warehouseId ? `?warehouseId=${warehouseId}` : ''}`
+    axiosClient.get<{
+      totalItems: number;
+      lowStockCount: number;
+      totalValue: number;
+    }>(
+      `/inventory/stock/stats${warehouseId ? `?warehouseId=${warehouseId}` : ""}`,
     ),
 
-  updateInventory: (warehouseId: string, variantId: string, data: { quantity: number; minQuantity?: number; location?: string }) =>
-    axiosClient.put<WarehouseInventory>(`/inventory/stock/${warehouseId}/${variantId}`, data),
+  updateInventory: (
+    warehouseId: string,
+    variantId: string,
+    data: { quantity: number; minQuantity?: number; location?: string },
+  ) =>
+    axiosClient.put<WarehouseInventory>(
+      `/inventory/stock/${warehouseId}/${variantId}`,
+      data,
+    ),
 
   // Stock Movements
   getMovements: (params?: StockMovementQueryParams) => {
     const queryParams = new URLSearchParams();
     if (params) {
       Object.entries(params).forEach(([key, value]) => {
-        if (value !== undefined && value !== '') {
+        if (value !== undefined && value !== "") {
           queryParams.append(key, String(value));
         }
       });
     }
     return axiosClient.get<{ data: StockMovement[]; meta: PaginationMeta }>(
-      `/inventory/movements?${queryParams.toString()}`
+      `/inventory/movements?${queryParams.toString()}`,
     );
   },
 
@@ -449,19 +540,21 @@ export const inventoryApi = {
     axiosClient.get<StockMovement>(`/inventory/movements/${id}`),
 
   searchVariants: (query: string) =>
-    axiosClient.get<Array<{
-      variantId: string;
-      sku: string;
-      productId: string;
-      productName: string;
-      price: number;
-      stock: number;
-      imageUrl?: string;
-      attributes: VariantAttributes;
-    }>>(`/inventory/variants/search?q=${encodeURIComponent(query)}`),
+    axiosClient.get<
+      Array<{
+        variantId: string;
+        sku: string;
+        productId: string;
+        productName: string;
+        price: number;
+        stock: number;
+        imageUrl?: string;
+        attributes: VariantAttributes;
+      }>
+    >(`/inventory/variants/search?q=${encodeURIComponent(query)}`),
 
   createMovement: (data: CreateStockMovementDto) =>
-    axiosClient.post<StockMovement>('/inventory/movements', data),
+    axiosClient.post<StockMovement>("/inventory/movements", data),
 
   completeMovement: (id: string) =>
     axiosClient.put<StockMovement>(`/inventory/movements/${id}/complete`),
@@ -481,7 +574,7 @@ export const inventoryApi = {
         putawayLocation?: string;
         palletId?: string;
       }>;
-    }
+    },
   ) => axiosClient.patch<StockMovement>(`/inventory/movements/${id}/qc`, data),
 
   // Purchase Order
@@ -496,13 +589,13 @@ export const inventoryApi = {
     const queryParams = new URLSearchParams();
     if (params) {
       Object.entries(params).forEach(([key, value]) => {
-        if (value !== undefined && value !== '') {
+        if (value !== undefined && value !== "") {
           queryParams.append(key, String(value));
         }
       });
     }
     return axiosClient.get<{ data: PurchaseOrder[]; meta: PaginationMeta }>(
-      `/inventory/purchase-orders?${queryParams.toString()}`
+      `/inventory/purchase-orders?${queryParams.toString()}`,
     );
   },
 
@@ -514,8 +607,14 @@ export const inventoryApi = {
     warehouseId: string;
     expectedDate?: string;
     notes?: string;
-    items: Array<{ variantId: string; orderedQty: number; unitPrice?: number; notes?: string }>;
-  }) => axiosClient.post<PurchaseOrder>('/inventory/purchase-orders', data),
+    overReceiptTolerancePercent?: number;
+    items: Array<{
+      variantId: string;
+      orderedQty: number;
+      unitPrice?: number;
+      notes?: string;
+    }>;
+  }) => axiosClient.post<PurchaseOrder>("/inventory/purchase-orders", data),
 
   sendPurchaseOrder: (id: string) =>
     axiosClient.put<PurchaseOrder>(`/inventory/purchase-orders/${id}/send`),
@@ -525,7 +624,7 @@ export const inventoryApi = {
 
   sendPurchaseOrderEmail: (id: string) =>
     axiosClient.post<{ success: boolean; to: string; code: string }>(
-      `/inventory/purchase-orders/${id}/send-email`
+      `/inventory/purchase-orders/${id}/send-email`,
     ),
 
   updateShipment: (id: string, progress: number) =>
@@ -533,92 +632,171 @@ export const inventoryApi = {
 
   // Pallet
   getPallets: (warehouseId?: string) =>
-    axiosClient.get<Pallet[]>(`/inventory/pallets${warehouseId ? `?warehouseId=${warehouseId}` : ''}`),
+    axiosClient.get<Pallet[]>(
+      `/inventory/pallets${warehouseId ? `?warehouseId=${warehouseId}` : ""}`,
+    ),
 
-  createPallet: (data: { code: string; warehouseId: string; location?: string; notes?: string }) =>
-    axiosClient.post<Pallet>('/inventory/pallets', data),
+  createPallet: (data: {
+    code: string;
+    warehouseId: string;
+    location?: string;
+    notes?: string;
+  }) => axiosClient.post<Pallet>("/inventory/pallets", data),
 
-  updatePallet: (id: string, data: { location?: string | null; status?: string; notes?: string | null }) =>
-    axiosClient.put<Pallet>(`/inventory/pallets/${id}`, data),
+  updatePallet: (
+    id: string,
+    data: { location?: string | null; status?: string; notes?: string | null },
+  ) => axiosClient.put<Pallet>(`/inventory/pallets/${id}`, data),
 
   // Lot
-  getLots: (params?: { variantId?: string; warehouseId?: string; status?: string; expiry?: string; search?: string; page?: number; limit?: number }) => {
+  getLots: (params?: {
+    variantId?: string;
+    warehouseId?: string;
+    status?: string;
+    expiry?: string;
+    search?: string;
+    page?: number;
+    limit?: number;
+  }) => {
     const queryParams = new URLSearchParams();
     if (params) {
       Object.entries(params).forEach(([key, value]) => {
-        if (value !== undefined && value !== '') {
+        if (value !== undefined && value !== "") {
           queryParams.append(key, String(value));
         }
       });
     }
     return axiosClient.get<{ data: Lot[]; meta: PaginationMeta }>(
-      `/inventory/lots?${queryParams.toString()}`
+      `/inventory/lots?${queryParams.toString()}`,
     );
   },
 
   getLot: (id: string) => axiosClient.get<Lot>(`/inventory/lots/${id}`),
 
-  createLot: (data: { code?: string; variantId: string; warehouseId?: string; supplierId?: string; quantity: number; mfgDate?: string; expiryDate?: string; notes?: string }) =>
-    axiosClient.post<Lot>('/inventory/lots', data),
+  createLot: (data: {
+    code?: string;
+    variantId: string;
+    warehouseId?: string;
+    supplierId?: string;
+    quantity: number;
+    mfgDate?: string;
+    expiryDate?: string;
+    notes?: string;
+  }) => axiosClient.post<Lot>("/inventory/lots", data),
 
-  updateLot: (id: string, data: { quantity?: number; mfgDate?: string; expiryDate?: string; status?: string; notes?: string }) =>
-    axiosClient.put<Lot>(`/inventory/lots/${id}`, data),
+  updateLot: (
+    id: string,
+    data: {
+      quantity?: number;
+      mfgDate?: string;
+      expiryDate?: string;
+      status?: string;
+      notes?: string;
+    },
+  ) => axiosClient.put<Lot>(`/inventory/lots/${id}`, data),
 
   getExpiryAlerts: () =>
-    axiosClient.get<{ expiredCount: number; expiringCount: number; expired: any[]; expiring: any[] }>(
-      '/inventory/lots/expiry-alerts'
-    ),
+    axiosClient.get<{
+      expiredCount: number;
+      expiringCount: number;
+      expired: any[];
+      expiring: any[];
+    }>("/inventory/lots/expiry-alerts"),
 
   // Serial
-  getSerials: (params?: { variantId?: string; lotId?: string; status?: string; search?: string; page?: number; limit?: number }) => {
+  getSerials: (params?: {
+    variantId?: string;
+    lotId?: string;
+    status?: string;
+    search?: string;
+    page?: number;
+    limit?: number;
+  }) => {
     const queryParams = new URLSearchParams();
     if (params) {
       Object.entries(params).forEach(([key, value]) => {
-        if (value !== undefined && value !== '') {
+        if (value !== undefined && value !== "") {
           queryParams.append(key, String(value));
         }
       });
     }
     return axiosClient.get<{ data: SerialNumber[]; meta: PaginationMeta }>(
-      `/inventory/serials?${queryParams.toString()}`
+      `/inventory/serials?${queryParams.toString()}`,
     );
   },
 
-  createSerials: (data: { variantId: string; lotId?: string; serials: string[]; notes?: string }) =>
-    axiosClient.post<{ created: number; skipped: number }>('/inventory/serials', data),
+  createSerials: (data: {
+    variantId: string;
+    lotId?: string;
+    serials: string[];
+    notes?: string;
+  }) =>
+    axiosClient.post<{ created: number; skipped: number }>(
+      "/inventory/serials",
+      data,
+    ),
 
-  updateSerial: (id: string, data: { status?: string; orderId?: string; notes?: string }) =>
-    axiosClient.put(`/inventory/serials/${id}`, data),
+  updateSerial: (
+    id: string,
+    data: { status?: string; orderId?: string; notes?: string },
+  ) => axiosClient.put(`/inventory/serials/${id}`, data),
 
-  getPallet: (id: string) => axiosClient.get<Pallet>(`/inventory/pallets/${id}`),
+  getPallet: (id: string) =>
+    axiosClient.get<Pallet>(`/inventory/pallets/${id}`),
 
   getPalletHistory: (id: string, limit = 20) =>
     axiosClient.get(`/inventory/pallets/${id}/history?limit=${limit}`),
 
-  transferPalletBox: (data: { boxId: string; toPalletId: string; targetLevel: number }) =>
-    axiosClient.post(`/inventory/pallets/transfer-box`, data),
+  transferPalletBox: (data: {
+    boxId: string;
+    toPalletId: string;
+    targetLevel: number;
+  }) => axiosClient.post(`/inventory/pallets/transfer-box`, data),
 
   createPalletBox: (
     palletId: string,
     data: {
-      boxCode?: string; level: number; variantId?: string; quantity?: number; notes?: string;
-      tareWeight?: number | null; netWeight?: number | null;
-      length?: number | null; width?: number | null; height?: number | null; volume?: number | null;
-      barcode?: string | null; poNumber?: string | null; exportPurpose?: string | null;
-      exportTicketCode?: string | null; sealedBy?: string | null; slotIndex?: number | null;
-    }
+      boxCode?: string;
+      level: number;
+      variantId?: string;
+      quantity?: number;
+      notes?: string;
+      tareWeight?: number | null;
+      netWeight?: number | null;
+      length?: number | null;
+      width?: number | null;
+      height?: number | null;
+      volume?: number | null;
+      barcode?: string | null;
+      poNumber?: string | null;
+      exportPurpose?: string | null;
+      exportTicketCode?: string | null;
+      sealedBy?: string | null;
+      slotIndex?: number | null;
+    },
   ) => axiosClient.post(`/inventory/pallets/${palletId}/boxes`, data),
 
   updatePalletBox: (
     palletId: string,
     boxId: string,
     data: {
-      level?: number; variantId?: string | null; quantity?: number; notes?: string | null;
-      tareWeight?: number | null; netWeight?: number | null;
-      length?: number | null; width?: number | null; height?: number | null; volume?: number | null;
-      barcode?: string | null; poNumber?: string | null; exportPurpose?: string | null;
-      exportTicketCode?: string | null; sealedBy?: string | null; slotIndex?: number | null;
-    }
+      level?: number;
+      variantId?: string | null;
+      quantity?: number;
+      notes?: string | null;
+      tareWeight?: number | null;
+      netWeight?: number | null;
+      length?: number | null;
+      width?: number | null;
+      height?: number | null;
+      volume?: number | null;
+      barcode?: string | null;
+      poNumber?: string | null;
+      exportPurpose?: string | null;
+      exportTicketCode?: string | null;
+      sealedBy?: string | null;
+      slotIndex?: number | null;
+    },
   ) => axiosClient.put(`/inventory/pallets/${palletId}/boxes/${boxId}`, data),
 
   deletePalletBox: (palletId: string, boxId: string) =>
@@ -627,20 +805,20 @@ export const inventoryApi = {
 
 // Labels for display
 export const stockMovementTypeLabels: Record<StockMovementType, string> = {
-  [StockMovementType.IMPORT]: 'Nhập kho',
-  [StockMovementType.EXPORT]: 'Xuất kho',
-  [StockMovementType.TRANSFER_IN]: 'Chuyển kho đến',
-  [StockMovementType.TRANSFER_OUT]: 'Chuyển kho đi',
-  [StockMovementType.ADJUSTMENT]: 'Điều chỉnh',
-  [StockMovementType.RETURN]: 'Trả hàng',
-  [StockMovementType.DAMAGE]: 'Hư hỏng',
-  [StockMovementType.SALE]: 'Bán hàng',
-  [StockMovementType.RESERVE]: 'Giữ hàng',
-  [StockMovementType.RELEASE]: 'Giải phóng hàng giữ',
+  [StockMovementType.IMPORT]: "Nhập kho",
+  [StockMovementType.EXPORT]: "Xuất kho",
+  [StockMovementType.TRANSFER_IN]: "Chuyển kho đến",
+  [StockMovementType.TRANSFER_OUT]: "Chuyển kho đi",
+  [StockMovementType.ADJUSTMENT]: "Điều chỉnh",
+  [StockMovementType.RETURN]: "Trả hàng",
+  [StockMovementType.DAMAGE]: "Hư hỏng",
+  [StockMovementType.SALE]: "Bán hàng",
+  [StockMovementType.RESERVE]: "Giữ hàng",
+  [StockMovementType.RELEASE]: "Giải phóng hàng giữ",
 };
 
 export const stockMovementStatusLabels: Record<StockMovementStatus, string> = {
-  [StockMovementStatus.PENDING]: 'Chờ xử lý',
-  [StockMovementStatus.COMPLETED]: 'Hoàn thành',
-  [StockMovementStatus.CANCELLED]: 'Đã hủy',
+  [StockMovementStatus.PENDING]: "Chờ xử lý",
+  [StockMovementStatus.COMPLETED]: "Hoàn thành",
+  [StockMovementStatus.CANCELLED]: "Đã hủy",
 };

@@ -18,7 +18,9 @@ export class ManualRefundProvider implements IRefundProvider {
     const { request } = ctx;
     // complete lần 1 = admin mới duyệt/ghi nhận -> giữ APPROVED chờ chuyển tay;
     // khi admin bấm complete lần 2 (đã chuyển tiền) thì router cho COMPLETED.
-    const alreadyApproved = request?.status === "APPROVED";
+    const alreadyApproved =
+      ["APPROVED", "PROCESSING"].includes(request?.status) &&
+      Boolean(request?.reviewedNote?.trim());
     if (alreadyApproved) {
       return { ok: true, status: "COMPLETED", channel: "MANUAL" };
     }

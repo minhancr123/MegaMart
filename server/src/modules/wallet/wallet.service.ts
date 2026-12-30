@@ -1,3 +1,4 @@
+import { randomUUID } from "crypto";
 import { Injectable, HttpException, HttpStatus, Logger } from "@nestjs/common";
 import { PrismaService } from "src/prismaClient/prisma.service";
 
@@ -20,28 +21,15 @@ export class WalletService {
         HttpStatus.UNAUTHORIZED,
       );
     }
-    const client = tx || this.prisma;
-    let wallet = await client.wallet.findUnique({ where: { userId } });
-    if (!wallet) {
-      try {
-        wallet = await client.wallet.create({
-          data: {
-            userId,
-            balance: BigInt(0),
-            currency: "VND",
-            status: "ACTIVE",
-          },
-        });
-      } catch {
-        // Race: 2 request tạo cùng lúc -> đọc lại
-        wallet = await client.wallet.findUnique({ where: { userId } });
-      }
-    }
-    if (!wallet)
-      throw new HttpException(
-        { success: false, message: "Không tạo được ví" },
-        HttpStatus.INTERNAL_SERVER_ERROR,
+    if (!tx)
+      return this.prisma.$transaction((client) =>
+        this.getOrCreateWallet(userId, client),
       );
+    const client = tx;
+    await client.$executeRaw`INSERT INTO "Wallet" ("id", "userId", "balance", "currency", "status", "createdAt", "updatedAt")
+      VALUES (${randomUUID()}, ${userId}, 0, 'VND', 'ACTIVE', NOW(), NOW()) ON CONFLICT ("userId") DO NOTHING`;
+    await client.$queryRaw`SELECT "id" FROM "Wallet" WHERE "userId" = ${userId} FOR UPDATE`;
+    const wallet = await client.wallet.findUniqueOrThrow({ where: { userId } });
     if (wallet.status === "LOCKED") {
       throw new HttpException(
         { success: false, message: "Ví đang bị khóa, liên hệ CSKH" },
@@ -61,7 +49,12 @@ export class WalletService {
     orderId?: string,
     tx?: any,
   ) {
-    const amt = BigInt(Math.max(0, Math.round(Number(amount))));
+    if (!Number.isSafeInteger(Number(amount)) || Number(amount) <= 0)
+      throw new HttpException(
+        { success: false, message: "Số tiền phải là số nguyên dương" },
+        HttpStatus.BAD_REQUEST,
+      );
+    const amt = BigInt(amount);
     if (amt <= 0n)
       throw new HttpException(
         { success: false, message: "Số tiền cộng ví không hợp lệ" },
@@ -69,11 +62,13 @@ export class WalletService {
       );
 
     const run = async (client: any) => {
+      if (refundRequestId)
+        await client.$queryRaw`SELECT pg_advisory_xact_lock(hashtextextended(${`wallet-credit:${refundRequestId}`}, 0))::text`;
       // Idempotency: đã có transaction cho refundRequest này -> trả về luôn, không cộng lần 2
       if (refundRequestId) {
-        const existed = await client.walletTransaction
-          .findUnique({ where: { refundRequestId } })
-          .catch(() => null);
+        const existed = await client.walletTransaction.findUnique({
+          where: { refundRequestId },
+        });
         if (existed) return existed;
       }
       const wallet = await this.getOrCreateWallet(userId, client);
@@ -83,28 +78,18 @@ export class WalletService {
         where: { id: wallet.id },
         data: { balance: after },
       });
-      try {
-        return await client.walletTransaction.create({
-          data: {
-            walletId: wallet.id,
-            type,
-            amount: amt,
-            balanceBefore: before,
-            balanceAfter: after,
-            orderId: orderId || null,
-            refundRequestId: refundRequestId || null,
-            description: (description || `Hoàn tiền ${amt}₫`).slice(0, 2000),
-          },
-        });
-      } catch (e: any) {
-        // Unique constraint refundRequestId -> request retry/click đúp: đọc lại record cũ
-        if (refundRequestId && String(e?.code) === "P2002") {
-          return client.walletTransaction.findUnique({
-            where: { refundRequestId },
-          });
-        }
-        throw e;
-      }
+      return await client.walletTransaction.create({
+        data: {
+          walletId: wallet.id,
+          type,
+          amount: amt,
+          balanceBefore: before,
+          balanceAfter: after,
+          orderId: orderId || null,
+          refundRequestId: refundRequestId || null,
+          description: (description || `Hoàn tiền ${amt}₫`).slice(0, 2000),
+        },
+      });
     };
 
     if (tx) return run(tx);
@@ -120,7 +105,12 @@ export class WalletService {
     description?: string,
     tx?: any,
   ) {
-    const amt = BigInt(Math.max(0, Math.round(Number(amount))));
+    if (!Number.isSafeInteger(Number(amount)) || Number(amount) <= 0)
+      throw new HttpException(
+        { success: false, message: "Số tiền phải là số nguyên dương" },
+        HttpStatus.BAD_REQUEST,
+      );
+    const amt = BigInt(amount);
     if (amt <= 0n)
       throw new HttpException(
         { success: false, message: "Số tiền trừ ví không hợp lệ" },

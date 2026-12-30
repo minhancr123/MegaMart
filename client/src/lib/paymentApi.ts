@@ -8,6 +8,11 @@ export interface CreateVNPayPaymentResponse {
   message: string;
 }
 
+export const createMoMoPayment = async (orderId: string): Promise<any> => {
+  const res: any = await axiosClient.post(`/payment/momo/${orderId}`);
+  return res?.data ?? res;
+};
+
 /**
  * Create VNPay payment URL for an order
  */

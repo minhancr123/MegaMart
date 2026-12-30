@@ -7,7 +7,7 @@ WORKDIR /app
 COPY package.json package-lock.json ./
 # postinstall của repo copy maplibre worker vào public/ -> cần public/ tồn tại
 COPY public ./public
-RUN npm install --legacy-peer-deps && npm cache clean --force
+RUN npm ci --legacy-peer-deps && npm cache clean --force
 
 # ---------- builder: build Next.js ----------
 FROM node:20-alpine AS builder

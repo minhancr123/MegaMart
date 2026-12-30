@@ -82,6 +82,69 @@ export function getEffectivePrice(
   return Number.isFinite(base) && base > 0 ? base : 0;
 }
 
+export interface PricingLineInput {
+  variantId: string;
+  quantity: number;
+  unitPrice: number;
+  taxRatePercent: number;
+}
+
+export function resolveVatPercent(envRaw: string | undefined): number {
+  if (envRaw === undefined || envRaw === "") return 10;
+  const raw = Number(envRaw);
+  if (Number.isNaN(raw)) return 10;
+  return Math.min(100, Math.max(0, raw > 1 ? raw : raw * 100));
+}
+
+/** Allocate integer discount across lines with largest remainder; sums exactly. */
+export function allocateDiscount(
+  lines: Array<{ lineSubtotal: number }>,
+  discount: number,
+): number[] {
+  const total = lines.reduce((s, l) => s + l.lineSubtotal, 0);
+  const safeDiscount = Math.max(0, Math.min(Math.round(discount), total));
+  if (safeDiscount === 0 || total === 0) return lines.map(() => 0);
+  const exact = lines.map((l) => (l.lineSubtotal / total) * safeDiscount);
+  const allocated = exact.map((n) => Math.floor(n));
+  let residual = safeDiscount - allocated.reduce((s, n) => s + n, 0);
+  const order = exact
+    .map((n, i) => ({ i, frac: n - Math.floor(n) }))
+    .sort((a, b) => b.frac - a.frac || a.i - b.i);
+  for (const row of order) {
+    if (residual <= 0) break;
+    if (lines[row.i].lineSubtotal > allocated[row.i]) {
+      allocated[row.i]++;
+      residual--;
+    }
+  }
+  return allocated;
+}
+
+export function priceOrderLines(
+  lines: PricingLineInput[],
+  itemDiscount: number,
+) {
+  const base = lines.map((l) => ({
+    ...l,
+    lineSubtotal: Math.round(l.unitPrice) * l.quantity,
+  }));
+  const allocations = allocateDiscount(base, itemDiscount);
+  const priced = base.map((l, i) => {
+    const taxable = Math.max(0, l.lineSubtotal - allocations[i]);
+    const rate = Math.min(100, Math.max(0, Number(l.taxRatePercent) || 0));
+    return {
+      ...l,
+      discountAllocated: allocations[i],
+      taxAmount: Math.round((taxable * rate) / 100),
+    };
+  });
+  return {
+    lines: priced,
+    subtotal: priced.reduce((s, l) => s + l.lineSubtotal, 0),
+    taxTotal: priced.reduce((s, l) => s + l.taxAmount, 0),
+  };
+}
+
 /** Định dạng ngày giờ vi-VN, an toàn với null/invalid. */
 export function formatDate(
   value: string | number | Date | null | undefined,

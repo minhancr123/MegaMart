@@ -139,6 +139,35 @@ jobs:
             aws ecr get-login-password --region "$AWS_REGION" \
               | docker login --username AWS --password-stdin "$AWS_ACCOUNT_ID.dkr.ecr.$AWS_REGION.amazonaws.com"
 
+            # 1a. Đảm bảo certbot + hook reload nginx có trên EC2, rồi gia hạn
+            # Let's Encrypt nếu cert sắp hết hạn/đã hết hạn. certbot renew là
+            # idempotent (chỉ renew khi còn <30 ngày). Port 80 của nginx vẫn
+            # phục vụ /.well-known/acme-challenge/ qua webroot /var/www/certbot.
+            if ! command -v certbot >/dev/null 2>&1; then
+              sudo -n apt-get update -y >/dev/null 2>&1 || true
+              sudo -n apt-get install -y certbot >/dev/null 2>&1 || true
+            fi
+            if command -v certbot >/dev/null 2>&1; then
+              sudo -n systemctl enable --now certbot.timer >/dev/null 2>&1 || true
+              sudo -n mkdir -p /etc/letsencrypt/renewal-hooks/deploy || true
+              if [ ! -f /etc/letsencrypt/renewal-hooks/deploy/reload-megamart-nginx.sh ]; then
+                sudo -n tee /etc/letsencrypt/renewal-hooks/deploy/reload-megamart-nginx.sh >/dev/null <<'HOOK'
+            #!/bin/sh
+            if docker ps --format '{{.Names}}' | grep -qx megamart_nginx; then
+              docker exec megamart_nginx nginx -s reload >/dev/null 2>&1 || true
+            fi
+            HOOK
+                sudo -n chmod +x /etc/letsencrypt/renewal-hooks/deploy/reload-megamart-nginx.sh || true
+              fi
+              if sudo -n certbot renew --quiet --non-interactive --webroot -w /var/www/certbot; then
+                echo "CERTBOT RENEW OK"
+              else
+                echo "CERTBOT RENEW FAILED — xem /var/log/letsencrypt/letsencrypt.log"
+              fi
+            else
+              echo "CERTBOT MISSING trên EC2 — cài certbot + bật certbot.timer để tự gia hạn HTTPS"
+            fi
+
             # 1b. Dọn disk TRƯỚC khi pull. Mỗi deploy để lại image tag cũ, và
             # image server chứa cả Prisma engine + node_modules nên vài deploy là
             # đầy ổ 20GB, khiến `pull` chết với "no space left on device" giữa
@@ -152,8 +181,32 @@ jobs:
             # 2. Pull image mới
             docker compose -f docker-compose.prod.yml pull
 
-            # 3. Chạy migration (CHỈ migrate deploy — cấm migrate dev/reset ở prod!)
-            # @prisma/client kéo theo prisma CLI nên image prod chạy được luôn.
+            # 3. Backup DB trước migrate (fail deploy nếu backup lỗi/rỗng)
+            mkdir -p "$HOME/megamart/backups"
+            BACKUP_FILE="$HOME/megamart/backups/predeploy-${IMAGE_TAG:0:12}-$(date +%Y%m%d-%H%M%S).sql.gz"
+            if [ "${COMPOSE_PROFILES:-}" = "localdb" ]; then
+              docker compose -f docker-compose.prod.yml exec -T postgres \
+                pg_dump -U "${POSTGRES_USER:-megamart}" "${POSTGRES_DB:-megamart}" \
+                | gzip > "$BACKUP_FILE"
+            else
+              if [ ! -f ./server/.env.prod ]; then
+                echo "Thiếu server/.env.prod để backup DB"
+                exit 1
+              fi
+              DB_URL=$(grep -m1 '^DATABASE_URL=' ./server/.env.prod | cut -d= -f2- | tr -d '"' | tr -d "'")
+              DB_URL="${DB_URL%%\?*}"
+              if [ -z "$DB_URL" ]; then
+                echo "Thiếu DATABASE_URL trong server/.env.prod"
+                exit 1
+              fi
+              docker run --rm --network host postgres:16-alpine \
+                pg_dump --no-owner --no-privileges "$DB_URL" | gzip > "$BACKUP_FILE"
+            fi
+            test -s "$BACKUP_FILE"
+            echo "Backup DB: $BACKUP_FILE ($(du -h "$BACKUP_FILE" | cut -f1))"
+
+            # 3b. Chạy migration (CHỈ migrate deploy — cấm migrate dev/reset ở prod!)
+            # prisma CLI nằm trong dependencies của server image để không tải mạng lúc deploy.
             docker compose -f docker-compose.prod.yml run --rm server \
               npx prisma migrate deploy --schema ./prisma/schema.prisma
 
@@ -166,7 +219,7 @@ jobs:
 
             # 5. Healthcheck: đợi tối đa ~90s
             for i in $(seq 1 18); do
-              if curl -fsS http://localhost/api >/dev/null && curl -fsS http://localhost/ >/dev/null; then
+              if curl -fsS http://localhost/api/health/ready >/dev/null && curl -fsS http://localhost/ >/dev/null; then
                 echo "HEALTHCHECK OK"
                 break
               fi

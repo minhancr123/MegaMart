@@ -166,7 +166,6 @@ export default function ProductDetailPage() {
         productId: product.id,
         rating,
         comment: comment.trim(),
-        userId: user.id,
       });
       toast.success("Đã gửi đánh giá của bạn");
       setComment("");

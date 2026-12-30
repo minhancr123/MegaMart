@@ -97,6 +97,24 @@ export const fetchOrderById = async (orderId: string) => {
   }
 };
 
+export const fetchInvoice = async (orderId: string) => {
+  const res: any = await axiosClient.get(`/orders/${orderId}/invoice`);
+  return (res?.data ?? res) as any;
+};
+
+export const settleShipmentCod = async (
+  orderId: string,
+  shipmentId: string,
+  amount: number,
+  reference: string,
+) => {
+  const res: any = await axiosClient.post(
+    `/payment/order/${orderId}/shipments/${shipmentId}/settle-cod`,
+    { amount, reference },
+  );
+  return res?.data ?? res;
+};
+
 export const cancelOrder = async (orderId: string) => {
   try {
     const res = await axiosClient.delete(`/orders/${orderId}`);
@@ -127,4 +145,91 @@ export const updateOrderPaymentMethod = async (orderId: string, paymentMethod: s
     console.error('Update payment method error:', error);
     throw error;
   }
+};
+
+// ===== Đổi hàng hai chiều =====
+export const listOrderExchanges = async (orderId: string): Promise<any[]> => {
+  const res: any = await axiosClient.get(`/orders/${orderId}/exchanges`);
+  const data = res?.data ?? res;
+  return Array.isArray(data) ? data : [];
+};
+
+export const createOrderExchange = async (
+  orderId: string,
+  dto: {
+    reason: string;
+    note?: string;
+    returnItems: Array<{ variantId: string; quantity: number }>;
+    replacementItems?: Array<{ variantId: string; quantity: number }>;
+    idempotencyKey?: string;
+  },
+) => {
+  const payload = {
+    ...dto,
+    replacementItems: dto.replacementItems?.length
+      ? dto.replacementItems
+      : dto.returnItems,
+  };
+  const res: any = await axiosClient.post(`/orders/${orderId}/exchanges`, payload);
+  return res?.data ?? res;
+};
+
+export const reviewOrderExchange = async (
+  exchangeId: string,
+  dto: { action: "approve" | "reject"; note?: string },
+) => {
+  const res: any = await axiosClient.post(
+    `/orders/exchanges/${exchangeId}/review`,
+    dto,
+  );
+  return res?.data ?? res;
+};
+
+export const receiveOrderExchange = async (
+  exchangeId: string,
+  dto: {
+    allocations: Array<{
+      allocationId: string;
+      quantity: number;
+      disposition: "SELLABLE" | "DAMAGED";
+      serials?: string[];
+    }>;
+    note?: string;
+    idempotencyKey: string;
+  },
+) => {
+  const res: any = await axiosClient.post(
+    `/orders/exchanges/${exchangeId}/receive`,
+    dto,
+  );
+  return res?.data ?? res;
+};
+
+// ===== Hóa đơn điện tử =====
+export const issueEInvoice = async (orderId: string) => {
+  const res: any = await axiosClient.post(`/orders/${orderId}/einvoice/issue`, {});
+  return res?.data ?? res;
+};
+
+export const fetchEInvoice = async (orderId: string) => {
+  const res: any = await axiosClient.get(`/orders/${orderId}/einvoice`);
+  return res?.data ?? res;
+};
+
+// ===== Đối soát COD gộp =====
+export const createCodRemittance = async (dto: {
+  reference: string;
+  amount: number;
+  shipmentIds?: string[];
+  orderId?: string;
+  note?: string;
+}) => {
+  const res: any = await axiosClient.post("/payment/cod-remittances", dto);
+  return res?.data ?? res;
+};
+
+export const listCodRemittances = async (): Promise<any[]> => {
+  const res: any = await axiosClient.get("/payment/cod-remittances");
+  const data = res?.data ?? res;
+  return Array.isArray(data) ? data : [];
 };

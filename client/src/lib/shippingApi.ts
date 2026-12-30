@@ -19,8 +19,12 @@ export interface ShippingTracking {
 }
 
 /** Tra cứu hành trình đơn hàng trên GHN qua backend (giữ Token ở server). */
-export const trackShippingOrder = async (orderCode: string): Promise<ShippingTracking> => {
-  const res: any = await axiosClient.get(`/shipping/track/${encodeURIComponent(orderCode)}`);
+export const trackShippingOrder = async (
+  orderCode: string,
+): Promise<ShippingTracking> => {
+  const res: any = await axiosClient.get(
+    `/shipping/track/${encodeURIComponent(orderCode)}`,
+  );
   return (res?.data ?? res) as ShippingTracking;
 };
 
@@ -48,32 +52,99 @@ const unwrapList = <T>(res: any): T[] => {
 };
 
 export const getGhnProvinces = async (): Promise<GhnProvince[]> => {
-  const res: any = await axiosClient.get('/shipping/master-data/provinces');
+  const res: any = await axiosClient.get("/shipping/master-data/provinces");
   return unwrapList<GhnProvince>(res);
 };
 
-export const getGhnDistricts = async (provinceId: number): Promise<GhnDistrict[]> => {
-  const res: any = await axiosClient.get(`/shipping/master-data/districts?provinceId=${provinceId}`);
+export const getGhnDistricts = async (
+  provinceId: number,
+): Promise<GhnDistrict[]> => {
+  const res: any = await axiosClient.get(
+    `/shipping/master-data/districts?provinceId=${provinceId}`,
+  );
   return unwrapList<GhnDistrict>(res);
 };
 
 export const getGhnWards = async (districtId: number): Promise<GhnWard[]> => {
-  const res: any = await axiosClient.get(`/shipping/master-data/wards?districtId=${districtId}`);
+  const res: any = await axiosClient.get(
+    `/shipping/master-data/wards?districtId=${districtId}`,
+  );
   return unwrapList<GhnWard>(res);
 };
 
 export interface GhnFeeQuote {
   fee: number;
-  breakdown: { serviceFee: number; insuranceFee: number; surcharges?: any };
+  breakdown: {
+    serviceFee?: number;
+    insuranceFee?: number;
+    surcharges?: any;
+    shipments?: any[];
+  };
 }
 
+export interface ManualShippingQuote {
+  id: string;
+  cartId: string;
+  status: "PENDING" | "APPROVED" | "REJECTED" | "USED" | "EXPIRED";
+  quotedFee?: number | null;
+  note?: string | null;
+  address?: any;
+  items?: any;
+  user?: { id: string; email?: string; name?: string };
+  expiresAt?: string | null;
+  createdAt?: string;
+}
+
+export const requestManualShippingQuote = async (
+  cartId: string,
+  address?: any,
+): Promise<ManualShippingQuote> => {
+  const res: any = await axiosClient.post("/shipping/quote-requests", {
+    cartId,
+    address,
+  });
+  return (res?.data ?? res) as ManualShippingQuote;
+};
+
+export const getLatestManualShippingQuote = async (
+  cartId: string,
+): Promise<ManualShippingQuote | null> => {
+  const res: any = await axiosClient.get(
+    `/shipping/quote-requests/latest?cartId=${encodeURIComponent(cartId)}`,
+  );
+  const data = res?.data ?? res;
+  return data?.id ? (data as ManualShippingQuote) : null;
+};
+
+export const listManualShippingQuotes = async (
+  status?: string,
+): Promise<ManualShippingQuote[]> => {
+  const res: any = await axiosClient.get(
+    `/shipping/quote-requests${status ? `?status=${encodeURIComponent(status)}` : ""}`,
+  );
+  const data = res?.data ?? res;
+  return Array.isArray(data) ? data : [];
+};
+
+export const reviewManualShippingQuote = async (
+  id: string,
+  dto: { action: "approve" | "reject"; fee?: number; note?: string },
+): Promise<ManualShippingQuote> => {
+  const res: any = await axiosClient.post(
+    `/shipping/quote-requests/${id}/review`,
+    dto,
+  );
+  return (res?.data ?? res) as ManualShippingQuote;
+};
+
 export const calculateGhnFee = async (dto: {
+  cartId: string;
   toDistrictId: number;
   toWardCode: string;
   weight?: number;
   insuranceValue?: number;
 }): Promise<GhnFeeQuote> => {
-  const res: any = await axiosClient.post('/shipping/calculate-fee', dto);
+  const res: any = await axiosClient.post("/shipping/calculate-fee", dto);
   return (res?.data ?? res) as GhnFeeQuote;
 };
 
@@ -89,7 +160,10 @@ export const createGhnShipment = async (
     wardCode?: string | null;
   } = {},
 ): Promise<any> => {
-  const res: any = await axiosClient.post(`/orders/${orderId}/ghn-shipment`, dto);
+  const res: any = await axiosClient.post(
+    `/orders/${orderId}/ghn-shipment`,
+    dto,
+  );
   return res?.data ?? res;
 };
 
@@ -100,20 +174,30 @@ export const cancelGhnShipment = async (orderId: string): Promise<any> => {
 };
 
 /** Admin: lấy link in vận đơn GHN A5. */
-export const printGhnShipment = async (orderId: string): Promise<{ token: string; printUrl: string }> => {
+export const printGhnShipment = async (
+  orderId: string,
+): Promise<{ token: string; printUrl: string }> => {
   const res: any = await axiosClient.post(`/orders/${orderId}/print-ghn`);
   return (res?.data ?? res) as { token: string; printUrl: string };
 };
 
 /** Admin: bàn giao đơn đã in vận đơn cho shipper, chuyển sang SHIPPING. */
-export const handoverGhnShipment = async (orderId: string, shipperId?: string): Promise<any> => {
-  const res: any = await axiosClient.post(`/orders/${orderId}/handover-shipper`, { shipperId });
+export const handoverGhnShipment = async (
+  orderId: string,
+  shipperId?: string,
+): Promise<any> => {
+  const res: any = await axiosClient.post(
+    `/orders/${orderId}/handover-shipper`,
+    { shipperId },
+  );
   return res?.data ?? res;
 };
 
 /** Admin: phân công lại shipper ngẫu nhiên. */
 export const reassignShipper = async (orderId: string): Promise<any> => {
-  const res: any = await axiosClient.post(`/orders/${orderId}/reassign-shipper`);
+  const res: any = await axiosClient.post(
+    `/orders/${orderId}/reassign-shipper`,
+  );
   return res?.data ?? res;
 };
 
@@ -150,17 +234,38 @@ export interface RefundRequestItem {
   reviewedNote?: string | null;
   createdAt: string;
   updatedAt: string;
+  items?: Array<{
+    id: string;
+    orderItemId: string;
+    variantId: string;
+    allocationId?: string | null;
+    quantity: number;
+    amount: number | string;
+  }>;
 }
 
 /** Timeline vận chuyển: GHN events + ảnh POD + lịch sử trạng thái đơn. */
-export const getShipmentTimeline = async (orderId: string): Promise<{ events: ShipmentTimelineEvent[]; proofs: DeliveryProofItem[]; history: any[] }> => {
-  const res: any = await axiosClient.get(`/orders/${orderId}/shipment-timeline`);
+export const getShipmentTimeline = async (
+  orderId: string,
+): Promise<{
+  events: ShipmentTimelineEvent[];
+  proofs: DeliveryProofItem[];
+  history: any[];
+}> => {
+  const res: any = await axiosClient.get(
+    `/orders/${orderId}/shipment-timeline`,
+  );
   return (res?.data ?? res) as any;
 };
 
 /** Admin ghi chú vận hành lên timeline. */
-export const addShipmentNote = async (orderId: string, message: string): Promise<ShipmentTimelineEvent> => {
-  const res: any = await axiosClient.post(`/orders/${orderId}/shipment-note`, { message });
+export const addShipmentNote = async (
+  orderId: string,
+  message: string,
+): Promise<ShipmentTimelineEvent> => {
+  const res: any = await axiosClient.post(`/orders/${orderId}/shipment-note`, {
+    message,
+  });
   return (res?.data ?? res) as ShipmentTimelineEvent;
 };
 
@@ -169,30 +274,58 @@ export const updateShipperLocation = async (
   orderId: string,
   dto: { lat: number; lng: number; accuracy?: number | null },
 ): Promise<ShipmentTimelineEvent> => {
-  const res: any = await axiosClient.patch(`/orders/${orderId}/shipper-location`, dto);
+  const res: any = await axiosClient.patch(
+    `/orders/${orderId}/shipper-location`,
+    dto,
+  );
   return (res?.data ?? res) as ShipmentTimelineEvent;
 };
 
-export const uploadDeliveryProof = async (orderId: string, photos: File[], note?: string): Promise<DeliveryProofItem> => {
+export const uploadDeliveryProof = async (
+  orderId: string,
+  photos: File[],
+  note?: string,
+): Promise<DeliveryProofItem> => {
   const form = new FormData();
-  photos.slice(0, 5).forEach((f) => form.append('photos', f));
-  if (note) form.append('note', note);
-  const res: any = await axiosClient.post(`/orders/${orderId}/delivery-proof`, form, {
-    headers: { 'Content-Type': 'multipart/form-data' },
-  });
+  photos.slice(0, 5).forEach((f) => form.append("photos", f));
+  if (note) form.append("note", note);
+  const res: any = await axiosClient.post(
+    `/orders/${orderId}/delivery-proof`,
+    form,
+    {
+      headers: { "Content-Type": "multipart/form-data" },
+    },
+  );
   return (res?.data ?? res) as DeliveryProofItem;
 };
 
 /** Tạo yêu cầu hoàn tiền (chỉ khi đã có thanh toán PAID). */
 export const requestRefund = async (
   orderId: string,
-  dto: { reason: string; method?: string; bankInfo?: any; amount?: number },
+  dto: {
+    reason: string;
+    method?: string;
+    bankInfo?: any;
+    amount?: number;
+    idempotencyKey?: string;
+    items?: Array<{
+      orderItemId?: string;
+      variantId?: string;
+      quantity: number;
+      allocationId?: string;
+    }>;
+  },
 ): Promise<RefundRequestItem> => {
-  const res: any = await axiosClient.post(`/orders/${orderId}/refund-requests`, dto);
+  const res: any = await axiosClient.post(
+    `/orders/${orderId}/refund-requests`,
+    dto,
+  );
   return (res?.data ?? res) as RefundRequestItem;
 };
 
-export const listRefundRequests = async (orderId: string): Promise<RefundRequestItem[]> => {
+export const listRefundRequests = async (
+  orderId: string,
+): Promise<RefundRequestItem[]> => {
   const res: any = await axiosClient.get(`/orders/${orderId}/refund-requests`);
   const data = res?.data ?? res;
   return Array.isArray(data) ? data : [];
@@ -201,9 +334,12 @@ export const listRefundRequests = async (orderId: string): Promise<RefundRequest
 /** Admin duyệt/từ chối/hoàn tất yêu cầu hoàn tiền. */
 export const reviewRefundRequest = async (
   requestId: string,
-  dto: { action: 'approve' | 'reject' | 'complete'; note?: string },
+  dto: { action: "approve" | "reject" | "complete"; note?: string },
 ): Promise<RefundRequestItem> => {
-  const res: any = await axiosClient.patch(`/orders/refund-requests/${requestId}/review`, dto);
+  const res: any = await axiosClient.patch(
+    `/orders/refund-requests/${requestId}/review`,
+    dto,
+  );
   return (res?.data ?? res) as RefundRequestItem;
 };
 
@@ -245,7 +381,11 @@ export interface DeliveryQueueOrder {
     vehiclePlate: string | null;
     avatarUrl: string | null;
   } | null;
-  payments?: Array<{ provider: string; status: string; amount?: string | number }>;
+  payments?: Array<{
+    provider: string;
+    status: string;
+    amount?: string | number;
+  }>;
   items?: DeliveryQueueItem[];
   proofs?: DeliveryProofItem[];
   _count?: { items: number };
@@ -257,13 +397,13 @@ export const simulateGhnWebhook = async (dto: {
   ghnCode?: string;
   status: string;
 }): Promise<any> => {
-  const res: any = await axiosClient.post('/shipping/simulate-webhook', dto);
+  const res: any = await axiosClient.post("/shipping/simulate-webhook", dto);
   return res?.data ?? res;
 };
 
 /** Lấy danh sách đơn hàng đang giao (SHIPPING) cho shipper. */
 export const getDeliveryQueue = async (): Promise<DeliveryQueueOrder[]> => {
-  const res: any = await axiosClient.get('/orders/delivery-queue');
+  const res: any = await axiosClient.get("/orders/delivery-queue");
   const data = res?.data ?? res;
   return Array.isArray(data) ? data : [];
 };

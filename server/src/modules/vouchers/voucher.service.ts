@@ -111,6 +111,8 @@ export class VoucherService {
     tx?: any,
   ) {
     const client = tx || this.prisma;
+    if (tx)
+      await client.$queryRaw`SELECT "id" FROM "Voucher" WHERE "code" = ${code} FOR UPDATE`;
     const voucher = await client.voucher.findUnique({
       where: { code },
       include: { redeemedVoucher: true },

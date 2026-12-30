@@ -9,10 +9,9 @@ const CartApis = {
   removeCartItem: (itemId: string) => axiosClient.delete(`/cart/item/${itemId}`),
 };
 
-export const addToCart = async (userId : string ,variantId: string, quantity: number) => {
+export const addToCart = async (userId: string, variantId: string, quantity: number) => {
   try {
-    const response = await CartApis.addToCart(userId,variantId, quantity);
-    console.log('Add to cart response:', response);
+    const response = await CartApis.addToCart(userId, variantId, quantity);
     return response;
   } catch (error: unknown) {
     const err = error as { response?: { data?: { message?: string } } };
@@ -23,25 +22,24 @@ export const addToCart = async (userId : string ,variantId: string, quantity: nu
 export const fetchCartItem = async (id: string) => {
   try {
     const response = await CartApis.getCartItem(id);
-    console.log('Cart API response:', response);
     return response;
   } catch (error: unknown) {
-    console.error('Error fetching cart:', error);
-    const err = error as { errormassage?: string };
-    throw new Error(err.errormassage || "Failed to fetch cart item");
+    console.error("Error fetching cart:", error);
+    const err = error as { message?: string; errormassage?: string };
+    throw new Error(err.message || err.errormassage || "Failed to fetch cart item");
   }
 };
-
 
 export const updateQuantityChange = async (itemId: string, quantity: number) => {
   try {
     const response = await CartApis.updateCartItem(itemId, quantity);
-    console.log('Update quantity response:', response);
     return response;
   } catch (error: unknown) {
-    console.error('Error updating quantity:', error);
-    const err = error as { errormassage?: string };
-    throw new Error(err.errormassage || "Failed to update cart item quantity");
+    console.error("Error updating quantity:", error);
+    const err = error as { message?: string; errormassage?: string };
+    throw new Error(
+      err.message || err.errormassage || "Failed to update cart item quantity",
+    );
   }
 };
 

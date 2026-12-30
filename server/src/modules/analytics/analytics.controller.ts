@@ -1,3 +1,4 @@
+import { AdminGuard } from "src/guards/admin.guard";
 import {
   Controller,
   Get,
@@ -25,7 +26,7 @@ export class AnalyticsController {
   constructor(private readonly analyticsService: AnalyticsService) {}
 
   @Get("revenue-stats")
-  @UseGuards(JwtAuthGuard)
+  @UseGuards(JwtAuthGuard, AdminGuard)
   @ApiBearerAuth()
   @ApiOperation({ summary: "Get revenue statistics by time period" })
   @ApiQuery({
@@ -49,7 +50,7 @@ export class AnalyticsController {
   }
 
   @Get("order-status-distribution")
-  @UseGuards(JwtAuthGuard)
+  @UseGuards(JwtAuthGuard, AdminGuard)
   @ApiBearerAuth()
   @ApiOperation({ summary: "Get order status distribution" })
   async getOrderStatusDistribution() {
@@ -64,7 +65,7 @@ export class AnalyticsController {
   }
 
   @Get("top-selling-products")
-  @UseGuards(JwtAuthGuard)
+  @UseGuards(JwtAuthGuard, AdminGuard)
   @ApiBearerAuth()
   @ApiOperation({ summary: "Get top selling products" })
   @ApiQuery({
@@ -110,7 +111,7 @@ export class AnalyticsController {
   }
 
   @Get("event-stats")
-  @UseGuards(JwtAuthGuard)
+  @UseGuards(JwtAuthGuard, AdminGuard)
   @ApiBearerAuth()
   @ApiOperation({ summary: "Get event statistics" })
   @ApiQuery({ name: "startDate", required: false, type: Date })
@@ -135,7 +136,7 @@ export class AnalyticsController {
   }
 
   @Get("user-journey/:sessionId")
-  @UseGuards(JwtAuthGuard)
+  @UseGuards(JwtAuthGuard, AdminGuard)
   @ApiBearerAuth()
   @ApiOperation({ summary: "Get user journey by session" })
   async getUserJourney(@Query("sessionId") sessionId: string) {
@@ -149,7 +150,7 @@ export class AnalyticsController {
   }
 
   @Get("conversion-funnel")
-  @UseGuards(JwtAuthGuard)
+  @UseGuards(JwtAuthGuard, AdminGuard)
   @ApiBearerAuth()
   @ApiOperation({ summary: "Get conversion funnel analytics" })
   @ApiQuery({ name: "startDate", required: false, type: Date })
@@ -174,7 +175,7 @@ export class AnalyticsController {
   }
 
   @Get("search-analytics")
-  @UseGuards(JwtAuthGuard)
+  @UseGuards(JwtAuthGuard, AdminGuard)
   @ApiBearerAuth()
   @ApiOperation({ summary: "Get search analytics (top search terms)" })
   @ApiQuery({ name: "startDate", required: false, type: Date })

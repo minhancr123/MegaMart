@@ -142,7 +142,12 @@ export class UsersController {
     status: HttpStatus.NOT_FOUND,
     description: "User not found",
   })
-  findOne(@Param("id") id: string) {
+  findOne(@Param("id") id: string, @Req() req: any) {
+    if (req.user?.userId !== id && req.user?.role !== "ADMIN")
+      throw new HttpException(
+        "Không có quyền xem người dùng này",
+        HttpStatus.FORBIDDEN,
+      );
     return this.usersService.findOne(id);
   }
 
@@ -191,6 +196,7 @@ export class UsersController {
 
   //Update avatar for the authenticated user
   @Patch("me/avatar/:id")
+  @UseGuards(JwtAuthGuard)
   @ApiOperation({ summary: "Upload avatar for the authenticated user" })
   @ApiParam({
     name: "avatarUrl",
@@ -205,7 +211,16 @@ export class UsersController {
     status: HttpStatus.NOT_FOUND,
     description: "User not found",
   })
-  updateAvatar(@Param("id") id: string, @Body("avatarUrl") avatarUrl: string) {
+  updateAvatar(
+    @Param("id") id: string,
+    @Body("avatarUrl") avatarUrl: string,
+    @Req() req: any,
+  ) {
+    if (req.user?.userId !== id && req.user?.role !== "ADMIN")
+      throw new HttpException(
+        "Không có quyền sửa người dùng này",
+        HttpStatus.FORBIDDEN,
+      );
     return this.usersService.updateAvatar(id, avatarUrl);
   }
 

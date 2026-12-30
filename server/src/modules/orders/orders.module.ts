@@ -1,7 +1,9 @@
+import { OrderStockService } from "./order-stock.service";
 import { Module, forwardRef } from "@nestjs/common";
 import { OrdersService } from "./orders.service";
 import { OrdersController } from "./orders.controller";
 import { OrderHoldTimeoutService } from "./order-hold-timeout.service";
+import { EInvoiceService } from "./einvoice.service";
 import { PrismaModule } from "src/prismaClient/prisma.module";
 import { PaymentModule } from "../payment/payment.module";
 import { ShippingModule } from "../shipping/shipping.module";
@@ -27,7 +29,7 @@ import { EmailModule } from "../email/email.module";
     forwardRef(() => VoucherModule),
   ],
   controllers: [OrdersController],
-  providers: [OrdersService, OrderHoldTimeoutService],
+  providers: [OrderStockService, OrdersService, OrderHoldTimeoutService, EInvoiceService],
   exports: [OrdersService],
 })
 export class OrdersModule {}

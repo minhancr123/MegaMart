@@ -1,3 +1,5 @@
+import { WebhookInboxService } from "../webhook-inbox/webhook-inbox.service";
+import { createHash } from "crypto";
 import {
   Body,
   Controller,
@@ -17,6 +19,7 @@ import { SkipThrottle } from "@nestjs/throttler";
 import { ShippingService } from "./shipping.service";
 import { OrdersService } from "../orders/orders.service";
 import { JwtAuthGuard } from "src/guards/jwt-auth.guard";
+import { AdminGuard } from "src/guards/admin.guard";
 
 @ApiTags("shipping")
 @Controller("shipping")
@@ -24,6 +27,7 @@ import { JwtAuthGuard } from "src/guards/jwt-auth.guard";
 export class ShippingController {
   constructor(
     private readonly shippingService: ShippingService,
+    private readonly inbox: WebhookInboxService,
     @Inject(forwardRef(() => OrdersService))
     private readonly ordersService: OrdersService,
   ) {}
@@ -66,11 +70,78 @@ export class ShippingController {
       weight?: number;
       insuranceValue?: number;
       serviceTypeId?: number;
+      cartId: string;
     },
+    @Request() req: any,
   ) {
     return {
       success: true,
-      data: await this.shippingService.calculateFee(dto),
+      data: await this.shippingService.quoteCart(
+        req.user.userId,
+        dto.cartId,
+        dto,
+      ),
+    };
+  }
+
+  @UseGuards(JwtAuthGuard)
+  @Post("quote-requests")
+  @ApiOperation({ summary: "Gửi yêu cầu báo giá vận chuyển thủ công" })
+  async requestManualQuote(
+    @Body() body: { cartId: string; address?: any },
+    @Request() req: any,
+  ) {
+    return {
+      success: true,
+      data: await this.shippingService.requestManualQuote(
+        req.user.userId,
+        body?.cartId,
+        body?.address || {},
+      ),
+    };
+  }
+
+  @UseGuards(JwtAuthGuard)
+  @Get("quote-requests/latest")
+  @ApiOperation({ summary: "Báo giá thủ công mới nhất cho giỏ hàng" })
+  async latestQuote(
+    @Query("cartId") cartId: string,
+    @Request() req: any,
+  ) {
+    return {
+      success: true,
+      data: await this.shippingService.getLatestManualQuote(
+        req.user.userId,
+        cartId,
+      ),
+    };
+  }
+
+  @UseGuards(JwtAuthGuard, AdminGuard)
+  @Get("quote-requests")
+  @ApiOperation({ summary: "Danh sách yêu cầu báo giá vận chuyển (admin)" })
+  async listQuotes(@Query("status") status?: string) {
+    return {
+      success: true,
+      data: await this.shippingService.listManualQuotes(status),
+    };
+  }
+
+  @UseGuards(JwtAuthGuard, AdminGuard)
+  @Post("quote-requests/:id/review")
+  @ApiOperation({ summary: "Duyệt/từ chối báo giá vận chuyển thủ công (admin)" })
+  async reviewQuote(
+    @Param("id") id: string,
+    @Body() body: { action: "approve" | "reject"; fee?: number; note?: string },
+    @Request() req: any,
+  ) {
+    return {
+      success: true,
+      data: await this.shippingService.reviewManualQuote(
+        id,
+        body || ({} as any),
+        req.user.userId,
+      ),
     };
   }
 
@@ -85,29 +156,23 @@ export class ShippingController {
     if (!secret || token !== secret) {
       return { success: false, message: "Unauthorized webhook" };
     }
-    try {
-      const data = body?.data ?? body ?? {};
-      await this.ordersService.applyGhnWebhookStatus({
-        clientCode:
-          data.ClientOrderCode ||
-          data.client_order_code ||
-          data.clientOrderCode ||
-          undefined,
-        ghnCode: data.OrderCode || data.order_code || undefined,
-        status: String(data.Status || data.status || ""),
-        expectedDelivery:
-          data.LeadTime || data.leadtime || data.ExpectedDeliveryTime || null,
-        occurredAt:
-          data.Time ||
-          data.time ||
-          data.UpdatedDate ||
-          data.updated_date ||
-          null,
-        raw: body,
-      });
-    } catch (error) {
-      console.error("GHN webhook apply failed:", (error as Error).message);
-    }
+    const data = body?.data ?? body ?? {};
+    const payload = {
+      clientCode:
+        data.ClientOrderCode || data.client_order_code || data.clientOrderCode,
+      ghnCode: data.OrderCode || data.order_code,
+      status: String(data.Status || data.status || ""),
+      expectedDelivery:
+        data.LeadTime || data.leadtime || data.ExpectedDeliveryTime || null,
+      occurredAt:
+        data.Time || data.time || data.UpdatedDate || data.updated_date || null,
+      raw: body,
+    };
+    await this.inbox.enqueue(
+      "GHN",
+      createHash("sha256").update(JSON.stringify(payload)).digest("hex"),
+      payload,
+    );
     return { success: true };
   }
 

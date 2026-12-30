@@ -91,6 +91,22 @@ export class CreateOrderDto {
   @IsNotEmpty()
   cartId: string;
 
+  @ApiProperty({
+    description:
+      "Khóa chống tạo đơn trùng, giữ nguyên khi thử lại cùng lần checkout",
+  })
+  @IsString()
+  @IsNotEmpty()
+  idempotencyKey: string;
+
+  @ApiProperty({
+    description: "ID báo giá vận chuyển thủ công đã duyệt (hàng nặng/cồng kềnh)",
+    required: false,
+  })
+  @IsString()
+  @IsOptional()
+  shippingQuoteId?: string;
+
   @ApiProperty({ type: ShippingAddressDto })
   @IsObject()
   @IsNotEmpty()
@@ -106,6 +122,8 @@ export class CreateOrderDto {
   @ApiProperty({ type: OrderTotalsDto })
   @IsObject()
   @IsNotEmpty()
+  @ValidateNested()
+  @Type(() => OrderTotalsDto)
   totals: OrderTotalsDto;
 
   @ApiProperty({ required: false })

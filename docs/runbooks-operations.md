@@ -188,6 +188,14 @@ Chạy `cd server && npm run verify:sandbox` để kiểm tra env (không in sec
   `GHN_TOKEN`, `GHN_SHOP_ID`, mã quận/kho theo từng warehouse, khối lượng/kích
   thước variant. Kiểm tra tạo vận đơn, in nhãn, webhook trạng thái, hủy vận đơn.
 
+## 7.1 Backfill cân nặng/kích thước variant
+Script `server/scripts/backfill-shipping-dims.cjs` gán mặc định `weightGrams/lengthCm/widthCm/heightCm` theo danh mục cho variant còn thiếu (chỉ điền field null/0, không ghi đè dữ liệu đã có). Chạy dry-run trước khi apply:
+```bash
+docker exec -i megamart_server node - < server/scripts/backfill-shipping-dims.cjs            # dry-run
+docker exec -i megamart_server node - --apply < server/scripts/backfill-shipping-dims.cjs    # ghi DB
+```
+Sau khi chạy kiểm tra lại `remainingMissing = 0` và thử báo cước vài danh mục (tivi, laptop, tủ lạnh...). Cập nhật lại kích thước thực tế cho các SKU cồng kềnh nếu cần.
+
 ## 8. Kiểm thử tải & E2E
 - Load test có ngưỡng (nhớ nâng `THROTTLE_SHORT_LIMIT`/`THROTTLE_MEDIUM_LIMIT`/`THROTTLE_LONG_LIMIT` trên server test để không bị 429 bởi giới hạn mặc định 15 req/s):
   `LOAD_BASE_URL=http://localhost:3001 LOAD_DURATION=30 LOAD_CONCURRENCY=20 LOAD_MAX_ERROR_RATE=0.01 LOAD_MAX_P95_MS=300 LOAD_SUMMARY_FILE=load.json npm run test:load`

@@ -194,7 +194,8 @@ Script `server/scripts/backfill-shipping-dims.cjs` gán mặc định `weightGra
 docker exec -i megamart_server node - < server/scripts/backfill-shipping-dims.cjs            # dry-run
 docker exec -i megamart_server node - --apply < server/scripts/backfill-shipping-dims.cjs    # ghi DB
 ```
-Sau khi chạy kiểm tra lại `remainingMissing = 0` và thử báo cước vài danh mục (tivi, laptop, tủ lạnh...). Cập nhật lại kích thước thực tế cho các SKU cồng kềnh nếu cần.
+Sau khi chạy kiểm tra lại `remainingMissing = 0` và thử báo cước vài danh mục (tivi, laptop, tủ lạnh...).
+Với nhóm cồng kềnh, chạy tiếp `server/scripts/backfill-bulky-shipping.cjs` (dry-run trước rồi `--apply`): script đọc `specsTable` (Kích thước/Trọng lượng) đã crawl, nếu thiếu thì ước lượng theo dung tích lít / inch / HP-BTU / kg lồng giặt-sấy... Các SKU vượt 20kg hoặc cạnh >150cm sẽ đi luồng **báo giá vận chuyển thủ công** (admin duyệt phí) thay vì tự động báo cước GHN.
 
 ## 8. Kiểm thử tải & E2E
 - Load test có ngưỡng (nhớ nâng `THROTTLE_SHORT_LIMIT`/`THROTTLE_MEDIUM_LIMIT`/`THROTTLE_LONG_LIMIT` trên server test để không bị 429 bởi giới hạn mặc định 15 req/s):

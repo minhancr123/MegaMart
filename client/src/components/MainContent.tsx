@@ -52,6 +52,8 @@ export default function MainContent({
   const { user } = useAuthStore();
   const { addItem } = useCartStore();
   const router = useRouter();
+  const [localFeaturedProducts, setLocalFeaturedProducts] =
+    useState<any[]>(featuredProducts || []);
   const [banners, setBanners] = useState<Banner[]>([]);
   const [flashSales, setFlashSales] = useState<FlashSale[]>([]);
   const [posts, setPosts] = useState<any[]>([]);
@@ -62,6 +64,27 @@ export default function MainContent({
     if (!html) return '';
     return html.replace(/<[^>]*>/g, '').replace(/&nbsp;/g, ' ').trim();
   };
+
+  useEffect(() => {
+    if (featuredProducts?.length) {
+      setLocalFeaturedProducts(featuredProducts);
+      return;
+    }
+    // Fallback an toàn: nếu SSR fetch API lỗi tạm thời, tải lại ở client để
+    // trang chủ không bao giờ trắng sản phẩm nổi bật.
+    let alive = true;
+    import("@/lib/productApi")
+      .then((m) => m.fetchFeaturedProducts())
+      .then((items) => {
+        if (alive && Array.isArray(items) && items.length) {
+          setLocalFeaturedProducts(items);
+        }
+      })
+      .catch(() => {});
+    return () => {
+      alive = false;
+    };
+  }, [featuredProducts]);
 
   const handleAddToCart = async (variantId: string, quantity: number) => {
     if (!user?.id) {
@@ -74,9 +97,9 @@ export default function MainContent({
       if (response?.success) {
         toast.success(response?.message || "Đã thêm sản phẩm vào giỏ hàng");
         
-        const product = featuredProducts.find(p => p.variants?.some(v => v.id === variantId));
+        const product = localFeaturedProducts.find((p: any) => p.variants?.some((v: any) => v.id === variantId));
         if (product) {
-          const variant = product.variants?.find(v => v.id === variantId);
+          const variant = product.variants?.find((v: any) => v.id === variantId);
           if (variant) {
             addItem({
               id: parseInt(variantId),
@@ -421,7 +444,7 @@ export default function MainContent({
           </div>
 
           <div className="grid grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-3.5 sm:gap-6">
-            {featuredProducts.slice(0, 8).map((product: any) => (
+            {localFeaturedProducts.slice(0, 8).map((product: any) => (
               <div key={product.id} className="h-full min-w-0">
                 <ProductCard
                   product={product}

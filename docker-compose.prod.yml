@@ -18,6 +18,9 @@ services:
     environment:
       NODE_ENV: production
       PORT: "3001"
+      LOCAL_UPLOAD_DIR: /app/uploads
+    volumes:
+      - ./uploads:/app/uploads
     mem_limit: 768m
     mem_reservation: 384m
     healthcheck:

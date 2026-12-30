@@ -593,6 +593,7 @@ export default function CheckoutPage() {
                   </Label>
                 </div>
 
+                {process.env.NEXT_PUBLIC_MOMO_ENABLED === "true" && (
                 <div className="flex items-center space-x-3 p-4 border rounded-lg hover:bg-pink-50 dark:hover:bg-pink-950/50 hover:border-pink-300 dark:hover:border-pink-700 cursor-pointer mt-3 transition-all duration-200">
                   <RadioGroupItem value="MOMO" id="momo" />
                   <Label htmlFor="momo" className="flex-1 cursor-pointer">
@@ -609,6 +610,8 @@ export default function CheckoutPage() {
                     </div>
                   </Label>
                 </div>
+
+                )}
 
                 <div className="flex items-center space-x-3 p-4 border rounded-lg hover:bg-green-50 dark:hover:bg-green-950/50 hover:border-green-300 dark:hover:border-green-700 cursor-pointer mt-3 transition-all duration-200">
                   <RadioGroupItem value="BANK_TRANSFER" id="bank" />

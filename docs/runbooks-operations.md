@@ -48,6 +48,21 @@ Sau restore kiểm tra: `Order`, `OrderItem`, `Payment`, `PaymentSettlement`,
 `ExchangeRequest`, `RefundRequest`, `CodRemittance` và chạy smoke test đọc sản
 phẩm/đơn. Lưu backup ra ngoài EC2 (S3) và thử restore mỗi quý.
 
+### 2.1 Scripts đang chạy trên EC2 production (đã cài)
+- `~/megamart/backup.sh` (nguồn: `infra/ec2-backup.sh`): `pg_dump` bằng `postgres:17-alpine`
+  (Prisma Postgres chạy PostgreSQL 17 — dùng `postgres:16-alpine` sẽ lỗi version mismatch và
+  tạo file gzip rỗng), kiểm tra dump có marker `PostgreSQL database dump`, giữ 14 ngày.
+  Cron: `0 2 * * *`.
+- `~/megamart/restore_drill.sh` (nguồn: `infra/ec2-restore-drill.sh`): dựng Postgres 17 tạm,
+  restore bản backup mới nhất (bỏ dòng `CREATE EXTENSION prisma_postgres` khi drill trên
+  Postgres thường) và đếm bảng/User/Product/Order. Cron: `0 3 1 * *`.
+- `~/megamart/monitor.sh` (nguồn: `infra/ec2-monitor.sh`): mỗi 5 phút kiểm tra `/api/health/ready`,
+  hạn cert (<14 ngày), dung lượng đĩa (>85%), container, backup <26h; gửi email cảnh báo qua
+  SMTP trong `server/.env.prod` (chống spam bằng state file).
+- Lưu ý: backup Prisma Postgres không restore trực tiếp bằng `psql` vào Postgres thường vì thiếu
+  extension `prisma_postgres`; khi restore thật dùng Prisma Postgres/đích có extension đó, hoặc
+  bỏ qua dòng extension khi diễn tập schema/data.
+
 ## 3. Đối soát kế toán
 
 ### 3.1 COD theo kiện và COD carrier trả gộp

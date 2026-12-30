@@ -1,6 +1,6 @@
 import { OrderStockService } from "./order-stock.service";
 import { WebhookInboxService } from "../webhook-inbox/webhook-inbox.service";
-import { randomUUID } from "crypto";
+import { randomInt, randomUUID } from "crypto";
 import {
   Injectable,
   HttpException,
@@ -156,7 +156,11 @@ export class OrdersService {
   }
 
   private generateOrderCode(): string {
-    return `ORD${randomUUID().replace(/-/g, "").toUpperCase()}`;
+    // SePay mặc định nhận diện mã thanh toán ORD + 4-20 chữ số; dùng toàn số
+    // (timestamp 13 chữ số + 6 chữ số random) để webhook SePay luôn khớp.
+    return `ORD${Date.now()}${randomInt(0, 1000000)
+      .toString()
+      .padStart(6, "0")}`;
   }
 
   // Create new order

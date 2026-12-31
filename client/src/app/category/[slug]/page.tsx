@@ -34,7 +34,9 @@ export default function CategoryPage() {
   const [total, setTotal] = useState(0);
   const [totalPages, setTotalPages] = useState(0);
   const [page, setPage] = useState(1);
-  const [loading, setLoading] = useState(false);
+  // Bắt đầu ở trạng thái loading: trước khi tra xong categoryId chưa có
+  // sản phẩm nào, nếu để false sẽ flash "Không tìm thấy sản phẩm phù hợp".
+  const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
   // Filters (đẩy hết lên server, giống trang /products)
@@ -48,6 +50,8 @@ export default function CategoryPage() {
   useEffect(() => {
     if (!slug) return;
     let mounted = true;
+    setLoading(true);
+    setError(null);
     setPage(1);
     setSelectedBrand(null);
     setSelectedTag(null);
@@ -65,6 +69,7 @@ export default function CategoryPage() {
         const found = findCategory(cats, slug as string);
         if (!found) {
           setError("Không tìm thấy danh mục này");
+          setLoading(false);
           return;
         }
         setCategoryId(found.id);
@@ -74,7 +79,10 @@ export default function CategoryPage() {
         setBrands(brandRows.map((b) => b.brand).filter(Boolean).slice(0, 10));
       } catch (err) {
         console.error(err);
-        if (mounted) setError("Không thể tải danh mục này");
+        if (mounted) {
+          setError("Không thể tải danh mục này");
+          setLoading(false);
+        }
       }
     };
     void resolve();
@@ -245,7 +253,7 @@ export default function CategoryPage() {
 
         {error && <div className="text-destructive font-medium text-center py-10">{error}</div>}
 
-        {!loading && !error && (
+        {!loading && !error && categoryId && (
           <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5 gap-3.5 sm:gap-5">
             {products.length === 0 && (
               <div className="col-span-full text-center py-16 text-muted-foreground bg-card border border-border rounded-2xl">

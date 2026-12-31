@@ -739,6 +739,31 @@ export class OrdersController {
     }
   }
 
+  @Get("refund-requests/all")
+  @Roles(UserRole.ADMIN)
+  @ApiBearerAuth()
+  @ApiOperation({ summary: "Hàng chờ hoàn tiền toàn hệ thống (admin)" })
+  async listAllRefunds(
+    @Query("status") status?: string,
+    @Query("search") search?: string,
+  ) {
+    return {
+      success: true,
+      data: await this.ordersService.listAllRefundRequests({ status, search }),
+    };
+  }
+
+  @Get("einvoices/admin/list")
+  @Roles(UserRole.ADMIN)
+  @ApiBearerAuth()
+  @ApiOperation({ summary: "Danh sách hóa đơn điện tử (admin)" })
+  async listAdminEInvoices(@Query("status") status?: string) {
+    return {
+      success: true,
+      data: await this.eInvoiceService.listAdmin({ status }),
+    };
+  }
+
   @Get(":id/exchanges")
   @ApiBearerAuth()
   @ApiOperation({ summary: "Danh sách đổi hàng hai chiều của đơn" })

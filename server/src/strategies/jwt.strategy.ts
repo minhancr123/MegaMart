@@ -22,6 +22,9 @@ export class JwtStrategy extends PassportStrategy(Strategy) {
     if (!user) {
       throw new UnauthorizedException("User not found or has been deleted");
     }
+    if ((user as any).isActive === false) {
+      throw new UnauthorizedException("Tài khoản đã bị khóa");
+    }
 
     // Return user info for use in guards/controllers (including role)
     return {

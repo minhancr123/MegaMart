@@ -169,6 +169,16 @@ export default function WarehouseDetailPage() {
                 </Badge>
               </div>
               <div className="mt-2 space-y-1 text-sm text-muted-foreground">
+                {warehouse?.ghnDistrictId && warehouse?.ghnShopId ? (
+                  <p className="text-xs">
+                    GHN: quận <strong>{warehouse.ghnDistrictId}</strong> · shop{" "}
+                    <strong>{warehouse.ghnShopId}</strong>
+                  </p>
+                ) : (
+                  <p className="text-xs font-medium text-destructive">
+                    Chưa cấu hình mã quận / cửa hàng GHN — kho này chưa thể dùng để báo cước và tạo vận đơn. Vào “Quản lý Kho hàng” để cập nhật.
+                  </p>
+                )}
                 {warehouse?.address && (
                   <p className="flex items-center gap-2">
                     <MapPin className="w-3.5 h-3.5 shrink-0" /> {warehouse.address}

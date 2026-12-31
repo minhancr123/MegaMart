@@ -5,6 +5,7 @@ import { usePathname, useRouter } from "next/navigation";
 import { useEffect, useState, type ComponentType } from "react";
 import {
   Activity,
+  Bell,
   Bot,
   CalendarDays,
   FileText,
@@ -17,13 +18,18 @@ import {
   Megaphone,
   Menu,
   Package,
+  Receipt,
+  RotateCcw,
+  Ruler,
   Settings,
   ShieldCheck,
   ShoppingCart,
   Tag,
   Truck,
   CreditCard,
+  Undo2,
   Users,
+  Wallet,
   Warehouse,
   Zap,
 } from "lucide-react";
@@ -38,6 +44,7 @@ import {
   SheetTrigger,
 } from "@/components/ui/sheet";
 import { useAuthStore } from "@/store/authStore";
+import { fetchAdminNotifications } from "@/lib/adminOpsApi";
 
 type NavItem = {
   title: string;
@@ -50,6 +57,9 @@ const mainItems: NavItem[] = [
   { title: "Sản phẩm", href: "/admin/products", icon: Package },
   { title: "Danh mục", href: "/admin/categories", icon: FolderTree },
   { title: "Đơn hàng", href: "/admin/orders", icon: ShoppingCart },
+  { title: "Yêu cầu đổi hàng", href: "/admin/exchanges", icon: RotateCcw },
+  { title: "Hàng chờ hoàn tiền", href: "/admin/refunds", icon: Undo2 },
+  { title: "Hóa đơn điện tử", href: "/admin/einvoices", icon: Receipt },
   { title: "Shipper giao hàng", href: "/admin/shippers", icon: Truck },
   {
     title: "Đối soát giao dịch",
@@ -62,6 +72,11 @@ const mainItems: NavItem[] = [
     icon: Truck,
   },
   {
+    title: "Kích thước vận chuyển",
+    href: "/admin/products/shipping",
+    icon: Ruler,
+  },
+  {
     title: "Kênh hoàn tiền",
     href: "/admin/refund-channels",
     icon: CreditCard,
@@ -71,6 +86,7 @@ const mainItems: NavItem[] = [
   { title: "Khách hàng & phân khúc", href: "/admin/crm", icon: Activity },
   { title: "Chiến dịch giữ chân", href: "/admin/campaigns", icon: Megaphone },
   { title: "Kho hàng", href: "/admin/inventory", icon: Warehouse },
+  { title: "Công nợ NCC", href: "/admin/inventory/payables", icon: Wallet },
   { title: "Khuyến mãi", href: "/admin/sales", icon: Tag },
   {
     title: "Chiến dịch bán hàng",
@@ -124,10 +140,21 @@ function Navigation({
   onNavigate?: () => void;
   closeOnNavigate?: boolean;
 }) {
-  const isActive = (item: NavItem) =>
-    item.href === "/admin"
-      ? pathname === item.href
-      : pathname.startsWith(item.href);
+  const allNavHrefs = [...mainItems, settingsItem].map((i) => i.href);
+  const isActive = (item: NavItem) => {
+    if (item.href === "/admin") return pathname === item.href;
+    const matches =
+      pathname === item.href || pathname.startsWith(`${item.href}/`);
+    if (!matches) return false;
+    const hasMoreSpecific = allNavHrefs.some(
+      (h) =>
+        h !== item.href &&
+        h.length > item.href.length &&
+        h.startsWith(`${item.href}/`) &&
+        (pathname === h || pathname.startsWith(`${h}/`)),
+    );
+    return !hasMoreSpecific;
+  };
   const renderLink = (item: NavItem) => {
     const active = isActive(item);
     const link = (
@@ -168,6 +195,126 @@ function Navigation({
         {renderLink(settingsItem)}
       </div>
     </>
+  );
+}
+
+function AdminNotificationBell({ dark = false }: { dark?: boolean }) {
+  const [total, setTotal] = useState(0);
+  const [items, setItems] = useState<
+    Array<{
+      id: string;
+      type: string;
+      severity: string;
+      title: string;
+      message: string;
+      count: number;
+      link: string;
+    }>
+  >([]);
+  const [open, setOpen] = useState(false);
+  const [loading, setLoading] = useState(false);
+
+  const load = async () => {
+    try {
+      setLoading(true);
+      const data = await fetchAdminNotifications();
+      setTotal(data.total || 0);
+      setItems(data.items || []);
+    } catch {
+      // Không chặn UI nếu API thông báo lỗi tạm thời
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  useEffect(() => {
+    void load();
+    const timer = setInterval(() => void load(), 60000);
+    return () => clearInterval(timer);
+  }, []);
+
+  return (
+    <div className="relative">
+      <button
+        type="button"
+        aria-label={`Thông báo quản trị (${total})`}
+        onClick={() => {
+          setOpen((v) => !v);
+          if (!open) void load();
+        }}
+        className={`relative grid h-9 w-9 place-items-center rounded-lg transition-colors ${
+          dark
+            ? "bg-white/[0.06] text-zinc-300 hover:bg-white/[0.12] hover:text-white"
+            : "border border-zinc-200 bg-white text-zinc-600 hover:bg-zinc-50"
+        }`}
+      >
+        <Bell className="h-4 w-4" />
+        {total > 0 && (
+          <span className="absolute -right-1 -top-1 min-w-[18px] rounded-full bg-[#ff4d00] px-1 text-center text-[10px] font-bold leading-[18px] text-white">
+            {total > 99 ? "99+" : total}
+          </span>
+        )}
+      </button>
+      {open && (
+        <>
+          <button
+            type="button"
+            aria-label="Đóng thông báo"
+            className="fixed inset-0 z-40 cursor-default"
+            onClick={() => setOpen(false)}
+          />
+          <div className="absolute right-0 z-50 mt-2 w-80 max-w-[90vw] rounded-xl border border-zinc-200 bg-white p-2 text-zinc-900 shadow-xl">
+            <div className="flex items-center justify-between px-2 py-1.5">
+              <p className="text-sm font-bold">Trung tâm thông báo</p>
+              <button
+                type="button"
+                className="text-xs font-medium text-primary hover:underline"
+                onClick={() => void load()}
+                disabled={loading}
+              >
+                {loading ? "Đang tải..." : "Làm mới"}
+              </button>
+            </div>
+            <div className="max-h-96 overflow-y-auto">
+              {!items.length && (
+                <p className="px-2 py-6 text-center text-xs text-muted-foreground">
+                  Không có việc cần xử lý.
+                </p>
+              )}
+              {items.map((it) => (
+                <Link
+                  key={it.id}
+                  href={it.link}
+                  onClick={() => setOpen(false)}
+                  className="flex items-start gap-2 rounded-lg px-2 py-2 hover:bg-zinc-50"
+                >
+                  <span
+                    className={`mt-1.5 h-2 w-2 shrink-0 rounded-full ${
+                      it.severity === "DANGER"
+                        ? "bg-red-500"
+                        : it.severity === "WARNING"
+                          ? "bg-amber-500"
+                          : "bg-sky-500"
+                    }`}
+                  />
+                  <span className="min-w-0 flex-1">
+                    <span className="flex items-center justify-between gap-2">
+                      <span className="text-xs font-semibold">{it.title}</span>
+                      <span className="rounded-full bg-zinc-100 px-1.5 text-[10px] font-bold text-zinc-600">
+                        {it.count}
+                      </span>
+                    </span>
+                    <span className="mt-0.5 block text-[11px] leading-snug text-zinc-500">
+                      {it.message}
+                    </span>
+                  </span>
+                </Link>
+              ))}
+            </div>
+          </div>
+        </>
+      )}
+    </div>
   );
 }
 
@@ -238,7 +385,10 @@ export default function AdminLayout({
     <div data-admin-shell className="min-h-screen bg-[#f7f8fa]">
       <aside className="fixed inset-y-0 left-0 z-40 hidden w-[260px] flex-col bg-[#0d0e11] lg:flex">
         <div className="border-b border-white/10 p-5">
-          <AdminLogo />
+          <div className="flex items-center justify-between gap-2">
+            <AdminLogo />
+            <AdminNotificationBell dark />
+          </div>
         </div>
         <Navigation pathname={pathname} />
         <div className="border-t border-white/10 p-4">
@@ -272,12 +422,14 @@ export default function AdminLayout({
           </span>
           MegaMart VN
         </span>
-        <Sheet open={mobileOpen} onOpenChange={setMobileOpen}>
-          <SheetTrigger asChild>
-            <Button variant="outline" size="icon" aria-label="Mở menu quản trị">
-              <Menu className="h-5 w-5" />
-            </Button>
-          </SheetTrigger>
+        <div className="flex items-center gap-2">
+          <AdminNotificationBell />
+          <Sheet open={mobileOpen} onOpenChange={setMobileOpen}>
+            <SheetTrigger asChild>
+              <Button variant="outline" size="icon" aria-label="Mở menu quản trị">
+                <Menu className="h-5 w-5" />
+              </Button>
+            </SheetTrigger>
           <SheetContent
             side="left"
             className="flex w-[280px] flex-col border-0 bg-[#0d0e11] p-0 text-white"
@@ -296,8 +448,9 @@ export default function AdminLayout({
                 <LogOut className="h-4 w-4" /> Đăng xuất
               </Button>
             </div>
-          </SheetContent>
-        </Sheet>
+            </SheetContent>
+          </Sheet>
+        </div>
       </header>
 
       <main className="min-h-screen p-4 sm:p-6 lg:ml-[260px] lg:p-8 xl:p-10">

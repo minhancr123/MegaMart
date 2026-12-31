@@ -8,7 +8,8 @@ interface AdminUser {
     name: string;
     avatarUrl: string | null;
     role?: string;
-    phone?: string;
+    phone?: string | null;
+    isActive?: boolean;
     supplierId?: string | null;
     supplier?: { id: string; name: string; code: string } | null;
 }
@@ -188,6 +189,7 @@ export const createUser = async (userData: {
   email: string;
   password: string;
   name?: string;
+  phone?: string;
   role?: string;
   supplierId?: string;
 }) => {
@@ -197,6 +199,11 @@ export const createUser = async (userData: {
 
 export const updateUser = async (id: string, userData: Partial<AdminUser>) => {
     const res = await axiosClient.patch(`/users/${id}`, userData);
+    return res;
+};
+
+export const resetUserPassword = async (id: string, newPassword: string) => {
+    const res = await axiosClient.post(`/users/${id}/reset-password`, { newPassword });
     return res;
 };
 
@@ -211,6 +218,7 @@ export interface Customer360Response {
     email: string;
     name: string | null;
     phone: string | null;
+    isActive?: boolean;
     role: string;
     avatarUrl: string | null;
     createdAt: string;

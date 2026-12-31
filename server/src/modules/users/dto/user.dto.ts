@@ -6,6 +6,7 @@ import {
   IsString,
   MinLength,
   IsIn,
+  IsBoolean,
 } from "class-validator";
 
 export class CreateUserDto {
@@ -52,6 +53,11 @@ export class CreateUserDto {
   @IsOptional()
   @IsString()
   supplierId?: string;
+
+  @ApiProperty({ description: "Số điện thoại", required: false })
+  @IsOptional()
+  @IsString()
+  phone?: string;
 }
 
 export class UpdateUserDto {
@@ -89,6 +95,16 @@ export class UpdateUserDto {
   @IsOptional()
   @IsString()
   supplierId?: string;
+
+  @ApiProperty({ description: "Số điện thoại", required: false })
+  @IsOptional()
+  @IsString()
+  phone?: string;
+
+  @ApiProperty({ description: "Khóa/mở tài khoản (admin)", required: false })
+  @IsOptional()
+  @IsBoolean()
+  isActive?: boolean;
 }
 
 export class LoginDto {

@@ -53,6 +53,8 @@ export class AuthService {
     const name =
       String(payload.name || payload.given_name || email.split("@")[0] || "Google User").slice(0, 100);
     let user = await this.userService.findByEmail(email);
+    if (user && (user as any).isActive === false)
+      throw new Error("Tài khoản đã bị khóa");
     if (!user) {
       // Mật khẩu ngẫu nhiên (user này chỉ đăng nhập qua Google).
       const randomPass =
@@ -89,6 +91,8 @@ export class AuthService {
   ): Promise<Omit<User, "passwordHash"> | null> {
     const user = await this.userService.findByEmail(email);
     if (!user) throw new Error("Người dùng không tồn tại");
+    if ((user as any).isActive === false)
+      throw new Error("Tài khoản đã bị khóa. Vui lòng liên hệ quản trị viên.");
 
     const isValid = await HashUtil.compare(password, user.passwordHash);
     if (!isValid) throw new Error("Thông tin đăng nhập không hợp lệ");

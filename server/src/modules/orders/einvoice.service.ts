@@ -264,4 +264,51 @@ export class EInvoiceService {
     }
     return { ...record, verification };
   }
+  async listAdmin(query: { status?: string } = {}) {
+    const where: any = {};
+    if (query.status && query.status !== "ALL") where.status = query.status;
+    const rows = await this.prisma.eInvoice.findMany({
+      where,
+      include: {
+        order: {
+          select: {
+            id: true,
+            code: true,
+            status: true,
+            total: true,
+            user: { select: { name: true, email: true } },
+          },
+        },
+      },
+      orderBy: { createdAt: "desc" },
+      take: 200,
+    });
+    return rows.map((r: any) => {
+      let verified = false;
+      if (r.provider === "LOCAL" && r.payload && r.signature) {
+        const raw = r.payload?.request || r.payload;
+        try {
+          const sig = this.sign(raw).signature;
+          verified = sig === r.signature;
+        } catch {}
+      } else if (r.signedHash) {
+        verified = r.status === "ISSUED";
+      }
+      return {
+        id: r.id,
+        orderId: r.orderId,
+        order: r.order,
+        provider: r.provider,
+        invoiceNumber: r.invoiceNumber,
+        status: r.status,
+        taxAuthorityCode: r.taxAuthorityCode,
+        lookupUrl: r.lookupUrl,
+        signedHash: r.signedHash,
+        issuedAt: r.issuedAt,
+        createdAt: r.createdAt,
+        verified,
+      };
+    });
+  }
+
 }

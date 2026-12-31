@@ -34,6 +34,7 @@ import { AiModule } from "./modules/ai/ai.module";
 import { WalletModule } from "./modules/wallet/wallet.module";
 import { RefundModule } from "./modules/refund/refund.module";
 import { ShippersModule } from "./modules/shippers/shippers.module";
+import { AdminNotificationsModule } from "./modules/admin-notifications/admin-notifications.module";
 import { LoyaltyModule } from "./modules/loyalty/loyalty.module";
 import { AgentModule } from "./modules/agent/agent.module";
 import { InngestModule } from "./modules/inngest/inngest.module";
@@ -96,6 +97,7 @@ import { EmailModule } from "./modules/email/email.module";
     WalletModule,
     RefundModule,
     ShippersModule,
+    AdminNotificationsModule,
     LoyaltyModule,
     AgentModule, // Multi-agent crew (LangGraph): researcher → writer ⇄ reviewer
     InngestModule, // Durable runtime: cron + step checkpoint + resume

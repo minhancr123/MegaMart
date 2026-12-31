@@ -1381,4 +1381,138 @@ export class ProductsService {
       })),
     };
   }
+  async listShippingDimensionsAdmin(params: {
+    search?: string;
+    categoryId?: string;
+    missing?: boolean;
+    page?: number;
+    limit?: number;
+  }) {
+    const page = Math.max(1, Number(params.page) || 1);
+    const limit = Math.min(100, Math.max(1, Number(params.limit) || 30));
+    const where: any = { product: { deletedAt: null } };
+    if (params.categoryId)
+      where.product.categoryId = params.categoryId;
+    const and: any[] = [];
+    if (params.search?.trim()) {
+      const q = params.search.trim();
+      and.push({
+        OR: [
+          { sku: { contains: q, mode: "insensitive" } },
+          { product: { name: { contains: q, mode: "insensitive" } } },
+        ],
+      });
+    }
+    if (params.missing) {
+      and.push({
+        OR: [
+          { weightGrams: null },
+          { weightGrams: { lte: 0 } },
+          { lengthCm: null },
+          { lengthCm: { lte: 0 } },
+          { widthCm: null },
+          { widthCm: { lte: 0 } },
+          { heightCm: null },
+          { heightCm: { lte: 0 } },
+        ],
+      });
+    }
+    if (and.length) where.AND = and;
+    const [rows, total, categories] = await Promise.all([
+      this.prisma.variant.findMany({
+        where,
+        include: {
+          product: {
+            select: {
+              id: true,
+              name: true,
+              slug: true,
+              category: { select: { id: true, name: true, slug: true } },
+            },
+          },
+        },
+        orderBy: [{ productId: "asc" }, { id: "asc" }],
+        skip: (page - 1) * limit,
+        take: limit,
+      }),
+      this.prisma.variant.count({ where }),
+      this.prisma.category.findMany({
+        select: { id: true, name: true, slug: true },
+        orderBy: { name: "asc" },
+      }),
+    ]);
+    return {
+      items: rows.map((v: any) => ({
+        id: v.id,
+        sku: v.sku,
+        price: Number(v.price),
+        stock: v.stock,
+        weightGrams: v.weightGrams,
+        lengthCm: v.lengthCm,
+        widthCm: v.widthCm,
+        heightCm: v.heightCm,
+        product: v.product,
+      })),
+      total,
+      page,
+      limit,
+      totalPages: Math.max(1, Math.ceil(total / limit)),
+      categories,
+    };
+  }
+
+  async bulkUpdateShippingDimensions(
+    items: Array<{
+      id: string;
+      weightGrams: number;
+      lengthCm: number;
+      widthCm: number;
+      heightCm: number;
+    }>,
+  ) {
+    if (!Array.isArray(items) || !items.length)
+      throw new BadRequestException("Danh sách variant trống");
+    if (items.length > 500)
+      throw new BadRequestException("Tối đa 500 variant mỗi lần lưu");
+    const clean = items.map((i) => {
+      const weightGrams = Number(i.weightGrams);
+      const lengthCm = Number(i.lengthCm);
+      const widthCm = Number(i.widthCm);
+      const heightCm = Number(i.heightCm);
+      if (
+        !i.id ||
+        !Number.isInteger(weightGrams) ||
+        weightGrams <= 0 ||
+        weightGrams > 500000 ||
+        !Number.isInteger(lengthCm) ||
+        lengthCm <= 0 ||
+        lengthCm > 400 ||
+        !Number.isInteger(widthCm) ||
+        widthCm <= 0 ||
+        widthCm > 400 ||
+        !Number.isInteger(heightCm) ||
+        heightCm <= 0 ||
+        heightCm > 400
+      )
+        throw new BadRequestException(
+          `Thông số kiện hàng không hợp lệ cho variant ${i.id || "?"}`,
+        );
+      return { id: i.id, weightGrams, lengthCm, widthCm, heightCm };
+    });
+    await this.prisma.$transaction(
+      clean.map((u) =>
+        this.prisma.variant.update({
+          where: { id: u.id },
+          data: {
+            weightGrams: u.weightGrams,
+            lengthCm: u.lengthCm,
+            widthCm: u.widthCm,
+            heightCm: u.heightCm,
+          },
+        }),
+      ),
+    );
+    return { updated: clean.length };
+  }
+
 }

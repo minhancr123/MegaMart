@@ -28,6 +28,8 @@ export class UsersService {
         id: true,
         email: true,
         name: true,
+        phone: true,
+        isActive: true,
         avatarUrl: true,
         role: true,
         loyaltyPoints: true,
@@ -177,7 +179,11 @@ export class UsersService {
         id: user.id,
         email: user.email,
         name: user.name,
-        phone: (user as any).shipperProfile?.phone || null,
+        phone:
+          (user as any).phone ||
+          (user as any).shipperProfile?.phone ||
+          null,
+        isActive: (user as any).isActive !== false,
         role: user.role,
         avatarUrl: user.avatarUrl,
         createdAt: user.createdAt,
@@ -228,6 +234,8 @@ export class UsersService {
         id: true,
         email: true,
         name: true,
+        phone: true,
+        isActive: true,
         role: true,
         supplierId: true,
         createdAt: true,
@@ -284,6 +292,7 @@ export class UsersService {
         email,
         passwordHash,
         name,
+        phone: (createUserDto as any).phone || null,
         role: role,
         supplierId,
       },
@@ -353,6 +362,15 @@ export class UsersService {
         throw new ConflictException("Email already in use");
       }
     }
+    if ((updateUserDto as any).isActive !== undefined && !isAdmin) {
+      throw new ForbiddenException("Chỉ quản trị viên được khóa/mở tài khoản");
+    }
+    if (
+      (updateUserDto as any).isActive === false &&
+      requester?.userId === id
+    ) {
+      throw new BadRequestException("Không thể tự khóa tài khoản của chính mình");
+    }
 
     return this.prisma.user.update({
       where: { id },
@@ -361,12 +379,27 @@ export class UsersService {
         id: true,
         email: true,
         name: true,
+        phone: true,
+        isActive: true,
         role: true,
         supplierId: true,
         createdAt: true,
         updatedAt: true,
       },
     });
+  }
+
+  async adminResetPassword(id: string, newPassword: string) {
+    if (!newPassword || String(newPassword).length < 6)
+      throw new BadRequestException("Mật khẩu mới tối thiểu 6 ký tự");
+    const user = await this.prisma.user.findUnique({ where: { id } });
+    if (!user) throw new NotFoundException("Không tìm thấy người dùng");
+    const passwordHash = await hash(String(newPassword), 12);
+    await this.prisma.user.update({
+      where: { id },
+      data: { passwordHash },
+    });
+    return { success: true, message: "Đã đặt lại mật khẩu người dùng" };
   }
 
   async remove(id: string) {
@@ -383,6 +416,7 @@ export class UsersService {
       return null;
     }
 
+    if ((user as any).isActive === false) return null;
     const isPasswordValid = await compare(password, user.passwordHash);
     if (!isPasswordValid) {
       return null;

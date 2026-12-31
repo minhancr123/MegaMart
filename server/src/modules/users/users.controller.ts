@@ -87,6 +87,14 @@ export class UsersController {
     return this.usersService.findAll(query);
   }
 
+  @Post(":id/reset-password")
+  @UseGuards(JwtAuthGuard, AdminGuard)
+  @ApiBearerAuth("JWT-auth")
+  @ApiOperation({ summary: "Admin đặt lại mật khẩu người dùng" })
+  resetPassword(@Param("id") id: string, @Body() body: { newPassword: string }) {
+    return this.usersService.adminResetPassword(id, body?.newPassword || "");
+  }
+
   @Get(":id/customer-360")
   @UseGuards(JwtAuthGuard, AdminGuard)
   @ApiBearerAuth("JWT-auth")

@@ -8,7 +8,7 @@ import {
     TableHeader,
     TableRow,
 } from "@/components/ui/table";
-import { Edit, Trash2, Search, Loader2, User as UserIcon, Users, Plus, Eye, Award } from "lucide-react";
+import { Edit, Trash2, Search, Loader2, User as UserIcon, Users, Plus, Eye, Award, Lock, Unlock, KeyRound } from "lucide-react";
 import { Card } from "@/components/ui/card";
 import { AdminPageHeader } from "@/components/admin/AdminPageHeader";
 import { AdminTableSkeleton } from "@/components/admin/AdminTableSkeleton";
@@ -16,10 +16,11 @@ import { AdminEmptyState } from "@/components/admin/AdminEmptyState";
 import { Input } from "@/components/ui/input";
 import { useState, useEffect } from "react";
 import { useRouter } from "next/navigation";
-import { fetchAdminUsers, deleteUser, updateUser, createUser } from "@/lib/adminApi";
+import { fetchAdminUsers, deleteUser, updateUser, createUser, resetUserPassword } from "@/lib/adminApi";
 import { inventoryApi } from "@/lib/inventoryApi";
 import type { Supplier } from "@/lib/inventoryApi";
 import { toast } from "sonner";
+import { Switch } from "@/components/ui/switch";
 import { Badge } from "@/components/ui/badge";
 import { ConfirmDeleteDialog } from "@/components/ConfirmDeleteDialog";
 import {
@@ -85,7 +86,8 @@ interface AdminUser {
     name: string;
     avatarUrl: string | null;
     role?: string;
-    phone?: string;
+    phone?: string | null;
+    isActive?: boolean;
     supplierId?: string | null;
     supplier?: { id: string; name: string; code: string } | null;
 }
@@ -109,13 +111,16 @@ export default function UsersPage() {
     const [selectedUser, setSelectedUser] = useState<AdminUser | null>(null);
     const [newRole, setNewRole] = useState("");
     const [newSupplierId, setNewSupplierId] = useState("");
+    const [newPhone, setNewPhone] = useState("");
+    const [newIsActive, setNewIsActive] = useState(true);
+    const [newPassword, setNewPassword] = useState("");
     const [updating, setUpdating] = useState(false);
 
     // Create User State (tài khoản NCC / khách)
     const [createDialogOpen, setCreateDialogOpen] = useState(false);
     const [creating, setCreating] = useState(false);
     const [suppliers, setSuppliers] = useState<Supplier[]>([]);
-    const [form, setForm] = useState({ email: "", password: "", name: "", role: "USER", supplierId: "" });
+    const [form, setForm] = useState({ email: "", password: "", name: "", phone: "", role: "USER", supplierId: "" });
 
     useEffect(() => {
         loadUsers();
@@ -162,6 +167,9 @@ export default function UsersPage() {
         setSelectedUser(user);
         setNewRole(user.role || "USER");
         setNewSupplierId(user.supplierId || "");
+        setNewPhone(user.phone || "");
+        setNewIsActive(user.isActive !== false);
+        setNewPassword("");
         setEditDialogOpen(true);
     };
 
@@ -171,26 +179,35 @@ export default function UsersPage() {
             toast.error("Gán role NCC phải chọn nhà cung cấp");
             return;
         }
+        if (newPassword.trim() && newPassword.trim().length < 6) {
+            toast.error("Mật khẩu mới tối thiểu 6 ký tự");
+            return;
+        }
 
         try {
             setUpdating(true);
             await updateUser(selectedUser.id, {
                 role: newRole,
                 supplierId: newRole === "SUPPLIER" ? newSupplierId : undefined,
+                phone: newPhone.trim() || undefined,
+                isActive: newIsActive,
             } as any);
-            toast.success("Cập nhật vai trò thành công");
+            if (newPassword.trim()) {
+                await resetUserPassword(selectedUser.id, newPassword.trim());
+            }
+            toast.success(newPassword.trim() ? "Đã cập nhật hồ sơ và đặt lại mật khẩu" : "Cập nhật người dùng thành công");
             setEditDialogOpen(false);
             loadUsers();
         } catch (error: any) {
-            console.error("Failed to update user role", error);
-            toast.error(error?.data?.message || error?.errormassage || "Không thể cập nhật vai trò");
+            console.error("Failed to update user", error);
+            toast.error(error?.data?.message || error?.errormassage || "Không thể cập nhật người dùng");
         } finally {
             setUpdating(false);
         }
     };
 
     const openCreateDialog = async () => {
-        setForm({ email: "", password: "", name: "", role: "USER", supplierId: "" });
+        setForm({ email: "", password: "", name: "", phone: "", role: "USER", supplierId: "" });
         setCreateDialogOpen(true);
         try {
             const res: any = await inventoryApi.getSuppliers();
@@ -215,6 +232,7 @@ export default function UsersPage() {
                 email: form.email.trim(),
                 password: form.password,
                 name: form.name.trim() || undefined,
+                phone: form.phone.trim() || undefined,
                 role: form.role,
                 supplierId: form.role === "SUPPLIER" ? form.supplierId : undefined,
             });
@@ -297,7 +315,9 @@ export default function UsersPage() {
                         <TableRow className="bg-muted/50">
                             <TableHead className="w-[80px]">Avatar</TableHead>
                             <TableHead>Họ và tên</TableHead>
+                            <TableHead>SĐT</TableHead>
                             <TableHead>Vai trò</TableHead>
+                            <TableHead>Trạng thái</TableHead>
                             <TableHead>Ví MegaMart</TableHead>
                             <TableHead>Loyalty</TableHead>
                             <TableHead className="text-right">Hành động</TableHead>
@@ -305,10 +325,10 @@ export default function UsersPage() {
                     </TableHeader>
                     <TableBody>
                         {loading ? (
-                            <AdminTableSkeleton columns={6} />
+                            <AdminTableSkeleton columns={8} />
                         ) : paginatedUsers.length === 0 ? (
                             <TableRow>
-                                <TableCell colSpan={6} className="p-0">
+                                <TableCell colSpan={8} className="p-0">
                                     <AdminEmptyState
                                         icon={Users}
                                         title="Không tìm thấy khách hàng nào"
@@ -334,12 +354,22 @@ export default function UsersPage() {
                                             <span className="text-[10px] text-muted-foreground truncate">{user.email}</span>
                                         </div>
                                     </TableCell>
+                                    <TableCell className="text-xs text-muted-foreground">
+                                        {user.phone || "-"}
+                                    </TableCell>
                                     <TableCell>
                                         <div className="flex flex-col gap-1 items-start">
                                             <Badge variant={user.role === 'ADMIN' ? 'info' : user.role === 'SHIPPER' ? 'warning' : user.role === 'SUPPLIER' ? 'default' : 'secondary'} className="text-[10px] px-1.5 h-5">
                                                 {user.role}
                                             </Badge>
                                         </div>
+                                    </TableCell>
+                                    <TableCell>
+                                        {user.isActive === false ? (
+                                            <Badge variant="destructive" className="text-[10px] gap-1"><Lock className="h-3 w-3" /> Đã khóa</Badge>
+                                        ) : (
+                                            <Badge variant="success" className="text-[10px] gap-1"><Unlock className="h-3 w-3" /> Hoạt động</Badge>
+                                        )}
                                     </TableCell>
                                     <TableCell>
                                         <span className="font-bold text-zinc-900 text-xs">
@@ -416,12 +446,40 @@ export default function UsersPage() {
             <Dialog open={editDialogOpen} onOpenChange={setEditDialogOpen}>
                 <DialogContent className="sm:max-w-[425px]">
                     <DialogHeader>
-                        <DialogTitle>Cập nhật vai trò</DialogTitle>
+                        <DialogTitle>Cập nhật người dùng</DialogTitle>
                         <DialogDescription>
-                            Thay đổi quyền hạn cho người dùng {selectedUser?.name}
+                            Đổi vai trò, SĐT, khóa/mở và đặt lại mật khẩu cho {selectedUser?.name || selectedUser?.email}
                         </DialogDescription>
                     </DialogHeader>
                     <div className="grid gap-4 py-4">
+                        <div className="grid grid-cols-1 items-center gap-2 sm:grid-cols-4 sm:gap-4">
+                            <Label htmlFor="edit-phone" className="sm:text-right">Số điện thoại</Label>
+                            <Input
+                                id="edit-phone"
+                                className="sm:col-span-3"
+                                placeholder="0901234567"
+                                value={newPhone}
+                                onChange={(e) => setNewPhone(e.target.value)}
+                            />
+                        </div>
+                        <div className="grid grid-cols-1 items-center gap-2 sm:grid-cols-4 sm:gap-4">
+                            <Label htmlFor="edit-password" className="sm:text-right">Mật khẩu mới</Label>
+                            <Input
+                                id="edit-password"
+                                type="text"
+                                className="sm:col-span-3"
+                                placeholder="Để trống nếu không đổi (tối thiểu 6 ký tự)"
+                                value={newPassword}
+                                onChange={(e) => setNewPassword(e.target.value)}
+                            />
+                        </div>
+                        <div className="grid grid-cols-1 items-center gap-2 sm:grid-cols-4 sm:gap-4">
+                            <Label htmlFor="edit-active" className="sm:text-right">Tài khoản</Label>
+                            <div className="flex items-center gap-2 sm:col-span-3">
+                                <Switch id="edit-active" checked={newIsActive} onCheckedChange={setNewIsActive} />
+                                <span className="text-sm">{newIsActive ? "Đang hoạt động" : "Khóa tài khoản"}</span>
+                            </div>
+                        </div>
                         <div className="grid grid-cols-1 items-center gap-2 sm:grid-cols-4 sm:gap-4">
                             <Label htmlFor="role" className="sm:text-right">
                                 Vai trò
@@ -448,7 +506,7 @@ export default function UsersPage() {
                     </div>
                     <DialogFooter>
                         <Button type="submit" onClick={handleUpdateRole} disabled={updating}>
-                            {updating && <Loader2 className="w-4 h-4 mr-2 animate-spin" />}
+                            {updating ? <Loader2 className="w-4 h-4 mr-2 animate-spin" /> : <KeyRound className="w-4 h-4 mr-2" />}
                             Lưu thay đổi
                         </Button>
                     </DialogFooter>
@@ -495,6 +553,15 @@ export default function UsersPage() {
                                     onChange={(e) => setForm({ ...form, name: e.target.value })}
                                 />
                             </div>
+                        </div>
+                        <div className="grid gap-2">
+                            <Label htmlFor="new-phone">Số điện thoại</Label>
+                            <Input
+                                id="new-phone"
+                                placeholder="0901234567"
+                                value={form.phone}
+                                onChange={(e) => setForm({ ...form, phone: e.target.value })}
+                            />
                         </div>
                         <div className="grid gap-2">
                             <Label>Vai trò</Label>

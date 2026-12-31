@@ -131,6 +131,28 @@ export class InventoryController {
     return this.inventoryService.deleteSupplier(id);
   }
 
+  @Get("payables/summary")
+  @ApiOperation({ summary: "Tổng hợp công nợ tất cả nhà cung cấp" })
+  async supplierPayablesSummary(
+    @Query("search") search?: string,
+    @Query("onlyDebt") onlyDebt?: string,
+  ) {
+    return this.inventoryService.getAllSupplierPayables({
+      search,
+      onlyDebt: onlyDebt === "true" || onlyDebt === "1",
+    });
+  }
+
+  @Get("payables/export")
+  @ApiOperation({ summary: "Xuất CSV tổng hợp công nợ tất cả NCC" })
+  async exportAllSupplierPayables(@Res({ passthrough: true }) res: any) {
+    const { filename, csv } =
+      await this.inventoryService.exportAllSupplierPayablesCsv();
+    res.setHeader("Content-Type", "text/csv; charset=utf-8");
+    res.setHeader("Content-Disposition", `attachment; filename="${filename}"`);
+    return csv;
+  }
+
   @Get("suppliers/:id/payables")
   @ApiOperation({ summary: "Công nợ nhà cung cấp + sổ chứng từ (phân trang/lọc)" })
   async supplierPayables(@Param("id") id: string, @Query() query: any) {

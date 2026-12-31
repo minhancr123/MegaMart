@@ -800,6 +800,10 @@ export class PaymentService {
         },
       });
       if (prior) {
+        if (prior.status === "REVERSED")
+          throw new BadRequestException(
+            "Chứng từ gộp đã bị hủy, vui lòng dùng mã chứng từ khác",
+          );
         if (prior.amount !== BigInt(amount))
           throw new BadRequestException(
             "Chứng từ gộp đã dùng cho số tiền khác",
@@ -914,19 +918,158 @@ export class PaymentService {
     });
   }
 
-  async listCodRemittances() {
+  async listCodRemittances(
+    query: {
+      search?: string;
+      from?: string;
+      to?: string;
+      status?: string;
+    } = {},
+  ) {
+    const where: any = {};
+    if (query.status && query.status !== "ALL") where.status = query.status;
+    if (query.search?.trim()) {
+      const q = query.search.trim();
+      where.OR = [
+        { reference: { contains: q, mode: "insensitive" } },
+        { note: { contains: q, mode: "insensitive" } },
+      ];
+    }
+    const createdAt: any = {};
+    if (query.from) {
+      const d = new Date(query.from);
+      if (!isNaN(d.getTime())) createdAt.gte = d;
+    }
+    if (query.to) {
+      const d = new Date(query.to);
+      if (!isNaN(d.getTime())) {
+        d.setHours(23, 59, 59, 999);
+        createdAt.lte = d;
+      }
+    }
+    if (Object.keys(createdAt).length) where.createdAt = createdAt;
     return this.prisma.codRemittance.findMany({
+      where,
       orderBy: { createdAt: "desc" },
       take: 100,
       include: {
         allocations: {
           include: {
             shipment: {
-              include: { order: { select: { id: true, code: true } } },
+              include: {
+                order: {
+                  select: {
+                    id: true,
+                    code: true,
+                    user: { select: { name: true, email: true } },
+                  },
+                },
+              },
             },
           },
         },
       },
+    });
+  }
+
+  async getCodRemittance(id: string) {
+    const r = await this.prisma.codRemittance.findUnique({
+      where: { id },
+      include: {
+        allocations: {
+          include: {
+            shipment: {
+              include: {
+                order: {
+                  select: {
+                    id: true,
+                    code: true,
+                    status: true,
+                    user: { select: { name: true, email: true } },
+                  },
+                },
+              },
+            },
+          },
+        },
+      },
+    });
+    if (!r) throw new BadRequestException("Không tìm thấy chứng từ COD");
+    return r;
+  }
+
+  async reverseCodRemittance(id: string, reason: string, actorId = "SYSTEM") {
+    if (!reason?.trim())
+      throw new BadRequestException("Cần lý do hủy/điều chỉnh chứng từ");
+    return this.prisma.$transaction(async (tx: any) => {
+      await tx.$queryRaw`SELECT "id" FROM "CodRemittance" WHERE "id" = ${id} FOR UPDATE`;
+      const r = await tx.codRemittance.findUnique({
+        where: { id },
+        include: { allocations: true },
+      });
+      if (!r) throw new BadRequestException("Không tìm thấy chứng từ COD");
+      if (r.status === "REVERSED")
+        throw new BadRequestException("Chứng từ đã bị hủy trước đó");
+      for (const a of r.allocations || []) {
+        const ship = await tx.orderShipment.findUnique({
+          where: { id: a.shipmentId },
+        });
+        if (!ship) continue;
+        if (ship.codSettledAmount < a.amount)
+          throw new BadRequestException(
+            "Số tiền đã đối soát của kiện nhỏ hơn chứng từ, không thể hủy",
+          );
+        await tx.orderShipment.update({
+          where: { id: a.shipmentId },
+          data: { codSettledAmount: { decrement: a.amount } },
+        });
+        if (a.paymentSettlementId) {
+          const settlement = await tx.paymentSettlement.findUnique({
+            where: { id: a.paymentSettlementId },
+          });
+          if (settlement) {
+            const pay = await tx.payment.findUnique({
+              where: { id: settlement.paymentId },
+            });
+            if (pay) {
+              await tx.payment.update({
+                where: { id: pay.id },
+                data: {
+                  settledAmount: {
+                    decrement:
+                      pay.settledAmount >= a.amount
+                        ? a.amount
+                        : pay.settledAmount,
+                  },
+                },
+              });
+            }
+            await tx.paymentSettlement.delete({
+              where: { id: settlement.id },
+            });
+          }
+        }
+      }
+      return tx.codRemittance.update({
+        where: { id },
+        data: {
+          status: "REVERSED",
+          reversedAt: new Date(),
+          reversedBy: actorId,
+          reversalReason: reason.trim(),
+        },
+        include: {
+          allocations: {
+            include: {
+              shipment: {
+                include: {
+                  order: { select: { id: true, code: true } },
+                },
+              },
+            },
+          },
+        },
+      });
     });
   }
 

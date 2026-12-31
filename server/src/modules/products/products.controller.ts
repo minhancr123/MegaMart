@@ -2,6 +2,7 @@ import {
   Controller,
   Get,
   Post,
+  Put,
   Patch,
   Delete,
   Body,
@@ -203,6 +204,43 @@ export class ProductsController {
         HttpStatus.INTERNAL_SERVER_ERROR,
       );
     }
+  }
+
+  @Get("shipping-dimensions/admin")
+  @UseGuards(JwtAuthGuard, RolesGuard)
+  @Roles(UserRole.ADMIN)
+  @ApiOperation({ summary: "Danh sách variant + cân nặng/kích thước (admin)" })
+  async listShippingDimensions(
+    @Query("search") search?: string,
+    @Query("categoryId") categoryId?: string,
+    @Query("missing") missing?: string,
+    @Query("page") page?: string,
+    @Query("limit") limit?: string,
+  ) {
+    return {
+      success: true,
+      data: await this.productsService.listShippingDimensionsAdmin({
+        search,
+        categoryId,
+        missing: missing === "true" || missing === "1",
+        page: page ? Number(page) : 1,
+        limit: limit ? Number(limit) : 30,
+      }),
+    };
+  }
+
+  @Put("shipping-dimensions/admin/bulk")
+  @UseGuards(JwtAuthGuard, RolesGuard)
+  @Roles(UserRole.ADMIN)
+  @ApiOperation({ summary: "Cập nhật hàng loạt cân nặng/kích thước variant" })
+  async bulkUpdateShippingDimensions(@Body() body: any) {
+    return {
+      success: true,
+      data: await this.productsService.bulkUpdateShippingDimensions(
+        body?.items || [],
+      ),
+      message: "Đã cập nhật thông số kiện hàng",
+    };
   }
 
   @Get(":id")

@@ -168,6 +168,75 @@ export class InventoryService {
     return where;
   }
 
+
+  async getAllSupplierPayables(query: { search?: string; onlyDebt?: boolean } = {}) {
+    const suppliers = await this.prisma.supplier.findMany({
+      orderBy: { name: "asc" },
+      select: { id: true, name: true, code: true },
+    });
+    const grouped = await this.prisma.supplierPayable.groupBy({
+      by: ["supplierId"],
+      _sum: { amount: true },
+      _count: { _all: true },
+      _max: { createdAt: true },
+    });
+    const byId = new Map(grouped.map((g: any) => [g.supplierId, g]));
+    let rows = suppliers.map((sup: any) => {
+      const g: any = byId.get(sup.id);
+      return {
+        id: sup.id,
+        name: sup.name,
+        code: sup.code,
+        balance: Number(g?._sum?.amount || 0n),
+        entries: g?._count?._all || 0,
+        lastEntryAt: g?._max?.createdAt || null,
+      };
+    });
+    if (query.search?.trim()) {
+      const q = query.search.trim().toLowerCase();
+      rows = rows.filter(
+        (r) =>
+          r.name.toLowerCase().includes(q) ||
+          r.code.toLowerCase().includes(q),
+      );
+    }
+    if (query.onlyDebt) rows = rows.filter((r) => r.balance > 0);
+    rows.sort((a, b) => b.balance - a.balance);
+    const totalOutstanding = rows.reduce(
+      (sum, r) => sum + Math.max(0, r.balance),
+      0,
+    );
+    return { suppliers: rows, totalOutstanding, total: rows.length };
+  }
+
+  async exportAllSupplierPayablesCsv() {
+    const { suppliers } = await this.getAllSupplierPayables({});
+    const esc = (v: any) => {
+      const s = v == null ? "" : String(v);
+      return /[",\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
+    };
+    const lines = [
+      ["Mã NCC", "Tên NCC", "Số dư công nợ", "Số chứng từ", "Giao dịch gần nhất"]
+        .map(esc)
+        .join(","),
+      ...suppliers.map((s: any) =>
+        [
+          s.code,
+          s.name,
+          s.balance,
+          s.entries,
+          s.lastEntryAt ? new Date(s.lastEntryAt).toISOString() : "",
+        ]
+          .map(esc)
+          .join(","),
+      ),
+    ];
+    return {
+      filename: `tong-hop-cong-no-ncc-${new Date().toISOString().slice(0, 10)}.csv`,
+      csv: "\uFEFF" + lines.join("\n"),
+    };
+  }
+
   async getSupplierPayables(supplierId: string, query: any = {}) {
     await this.findSupplierById(supplierId);
     const page = Math.max(1, Number(query?.page) || 1);

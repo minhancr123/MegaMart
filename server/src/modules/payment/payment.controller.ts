@@ -306,8 +306,40 @@ export class PaymentController {
   @Get("cod-remittances")
   @UseGuards(JwtAuthGuard, AdminGuard)
   @ApiOperation({ summary: "Danh sách chứng từ carrier trả tiền COD gộp" })
-  listCodRemittances() {
-    return this.paymentService.listCodRemittances();
+  listCodRemittances(
+    @Query("search") search?: string,
+    @Query("from") from?: string,
+    @Query("to") to?: string,
+    @Query("status") status?: string,
+  ) {
+    return this.paymentService.listCodRemittances({
+      search,
+      from,
+      to,
+      status,
+    });
+  }
+
+  @Get("cod-remittances/:id")
+  @UseGuards(JwtAuthGuard, AdminGuard)
+  @ApiOperation({ summary: "Chi tiết chứng từ COD gộp" })
+  getCodRemittance(@Param("id") id: string) {
+    return this.paymentService.getCodRemittance(id);
+  }
+
+  @Post("cod-remittances/:id/reverse")
+  @UseGuards(JwtAuthGuard, AdminGuard)
+  @ApiOperation({ summary: "Hủy/điều chỉnh chứng từ COD gộp" })
+  reverseCodRemittance(
+    @Param("id") id: string,
+    @Body() body: { reason: string },
+    @Req() req: Request,
+  ) {
+    return this.paymentService.reverseCodRemittance(
+      id,
+      body?.reason || "",
+      (req as any).user?.userId || (req as any).user?.sub || "ADMIN",
+    );
   }
 
   @Post("cod-remittances")

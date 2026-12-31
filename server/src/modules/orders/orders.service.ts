@@ -3887,6 +3887,36 @@ export class OrdersService {
       orderBy: { createdAt: "desc" },
     });
   }
+  async listAllRefundRequests(query: { status?: string; search?: string } = {}) {
+    const where: any = {};
+    if (query.status && query.status !== "ALL") where.status = query.status;
+    if (query.search?.trim()) {
+      const q = query.search.trim();
+      where.OR = [
+        { order: { code: { contains: q, mode: "insensitive" } } },
+        { reason: { contains: q, mode: "insensitive" } },
+      ];
+    }
+    return this.prisma.refundRequest.findMany({
+      where,
+      include: {
+        order: {
+          select: {
+            id: true,
+            code: true,
+            status: true,
+            total: true,
+            user: { select: { id: true, name: true, email: true } },
+          },
+        },
+        items: { include: { orderItem: { select: { id: true, variantId: true, price: true, quantity: true } } } },
+        allocations: true,
+      },
+      orderBy: { createdAt: "desc" },
+      take: 200,
+    });
+  }
+
 
   async reviewRefund(
     requestId: string,

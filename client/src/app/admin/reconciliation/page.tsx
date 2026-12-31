@@ -10,7 +10,9 @@ import {
   listManualShippingQuotes,
   reviewManualShippingQuote,
 } from "@/lib/shippingApi";
-import { createCodRemittance, listCodRemittances } from "@/lib/orderApi";
+import { createCodRemittance } from "@/lib/orderApi";
+import { fetchCodRemittances, reverseCodRemittance } from "@/lib/adminOpsApi";
+import { Badge } from "@/components/ui/badge";
 const rows = (res: any) =>
   Array.isArray(res) ? res : Array.isArray(res?.data) ? res.data : [];
 export default function ReconciliationPage() {
@@ -20,6 +22,12 @@ export default function ReconciliationPage() {
   const [remittances, setRemittances] = useState<any[]>([]);
   const [remitSaving, setRemitSaving] = useState(false);
   const [loading, setLoading] = useState(false);
+  const [codSearch, setCodSearch] = useState("");
+  const [codStatus, setCodStatus] = useState("ALL");
+  const [codFrom, setCodFrom] = useState("");
+  const [codTo, setCodTo] = useState("");
+  const [codReasons, setCodReasons] = useState<Record<string, string>>({});
+  const [reversingId, setReversingId] = useState<string | null>(null);
   const load = async () => {
     setLoading(true);
     try {
@@ -27,7 +35,12 @@ export default function ReconciliationPage() {
         axiosClient.get("/payment/reconciliation"),
         axiosClient.get("/webhook-inbox/failures"),
         listManualShippingQuotes(),
-        listCodRemittances().catch(() => []),
+        fetchCodRemittances({
+          search: codSearch,
+          status: codStatus,
+          from: codFrom,
+          to: codTo,
+        }).catch(() => []),
       ]);
       setReceipts(rows(r));
       setFailures(rows(f));
@@ -156,20 +169,123 @@ export default function ReconciliationPage() {
             {remitSaving ? "Đang phân bổ..." : "Phân bổ COD gộp"}
           </Button>
         </form>
+        <div className="flex flex-wrap gap-2 items-center border-t pt-3">
+          <input
+            className="border bg-background p-2 rounded-md w-52 text-sm"
+            placeholder="Tìm mã chứng từ / ghi chú"
+            value={codSearch}
+            onChange={(e) => setCodSearch(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === "Enter") void load();
+            }}
+          />
+          <select
+            className="border bg-background p-2 rounded-md text-sm"
+            value={codStatus}
+            onChange={(e) => setCodStatus(e.target.value)}
+          >
+            <option value="ALL">Tất cả trạng thái</option>
+            <option value="ACTIVE">ACTIVE</option>
+            <option value="REVERSED">REVERSED</option>
+          </select>
+          <input
+            type="date"
+            className="border bg-background p-2 rounded-md text-sm"
+            value={codFrom}
+            onChange={(e) => setCodFrom(e.target.value)}
+            aria-label="Từ ngày"
+          />
+          <input
+            type="date"
+            className="border bg-background p-2 rounded-md text-sm"
+            value={codTo}
+            onChange={(e) => setCodTo(e.target.value)}
+            aria-label="Đến ngày"
+          />
+          <Button type="button" size="sm" variant="outline" disabled={loading} onClick={() => void load()}>
+            Lọc chứng từ
+          </Button>
+        </div>
+        {!remittances.length && (
+          <p className="text-sm text-muted-foreground">Không có chứng từ COD phù hợp.</p>
+        )}
         {remittances.map((r) => (
-          <div key={r.id} className="border rounded-lg p-3 text-sm space-y-1">
-            <p className="font-semibold">
-              {r.reference} · {Number(r.amount).toLocaleString("vi-VN")}đ · đã
-              phân bổ {Number(r.allocatedAmount).toLocaleString("vi-VN")}đ
-            </p>
+          <div key={r.id} className="border rounded-lg p-3 text-sm space-y-2">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <p className="font-semibold">
+                {r.reference} · {Number(r.amount).toLocaleString("vi-VN")}đ · đã
+                phân bổ {Number(r.allocatedAmount).toLocaleString("vi-VN")}đ
+              </p>
+              <Badge variant={r.status === "REVERSED" ? "destructive" : "success"}>
+                {r.status || "ACTIVE"}
+              </Badge>
+            </div>
             <p className="text-xs text-muted-foreground">
-              {(r.allocations || [])
-                .map(
-                  (a: any) =>
-                    `${a.shipment?.order?.code || ""}#${a.shipment?.sequence || ""}: ${Number(a.amount).toLocaleString("vi-VN")}đ`,
-                )
-                .join(" · ") || "Chưa có phân bổ"}
+              {new Date(r.createdAt).toLocaleString("vi-VN")}
+              {r.note ? ` · ${r.note}` : ""}
+              {r.createdBy ? ` · tạo bởi ${r.createdBy}` : ""}
             </p>
+            <div className="space-y-1">
+              {(r.allocations || []).map((a: any) => (
+                <div key={a.id} className="flex flex-wrap items-center justify-between gap-2 rounded bg-muted/40 px-2 py-1 text-xs">
+                  <span>
+                    {a.shipment?.order?.code ? (
+                      <Link className="underline font-semibold" href={`/admin/orders/${a.shipment.order.id}`}>
+                        {a.shipment.order.code}
+                      </Link>
+                    ) : (
+                      "Đơn ?"
+                    )}{" "}
+                    · kiện #{a.shipment?.sequence || "?"} · {a.shipment?.order?.user?.name || a.shipment?.order?.user?.email || ""}
+                  </span>
+                  <span className="font-semibold">{Number(a.amount).toLocaleString("vi-VN")}đ</span>
+                </div>
+              ))}
+              {!(r.allocations || []).length && (
+                <p className="text-xs text-muted-foreground">Chưa có phân bổ</p>
+              )}
+            </div>
+            {r.status === "REVERSED" ? (
+              <p className="text-xs text-destructive">
+                Đã hủy lúc {r.reversedAt ? new Date(r.reversedAt).toLocaleString("vi-VN") : "-"}
+                {r.reversedBy ? ` bởi ${r.reversedBy}` : ""} · Lý do: {r.reversalReason || "-"}
+              </p>
+            ) : (
+              <div className="flex flex-wrap gap-2 items-center border-t pt-2">
+                <input
+                  className="border bg-background p-2 rounded-md flex-1 min-w-48 text-xs"
+                  placeholder="Lý do hủy/điều chỉnh chứng từ (bắt buộc)"
+                  value={codReasons[r.id] || ""}
+                  onChange={(e) => setCodReasons((prev) => ({ ...prev, [r.id]: e.target.value }))}
+                />
+                <Button
+                  size="sm"
+                  variant="outline"
+                  disabled={reversingId === r.id || loading}
+                  onClick={async () => {
+                    const reason = (codReasons[r.id] || "").trim();
+                    if (!reason) {
+                      toast.error("Nhập lý do hủy/điều chỉnh chứng từ");
+                      return;
+                    }
+                    if (!window.confirm("Hủy chứng từ COD gộp này và hoàn tác các phân bổ?")) return;
+                    try {
+                      setReversingId(r.id);
+                      await reverseCodRemittance(r.id, reason);
+                      toast.success("Đã hủy chứng từ COD gộp");
+                      setCodReasons((prev) => ({ ...prev, [r.id]: "" }));
+                      await load();
+                    } catch (err) {
+                      toast.error(getErrorMessage(err, "Không hủy được chứng từ COD"));
+                    } finally {
+                      setReversingId(null);
+                    }
+                  }}
+                >
+                  {reversingId === r.id ? "Đang hủy..." : "Hủy / điều chỉnh"}
+                </Button>
+              </div>
+            )}
           </div>
         ))}
       </Card>

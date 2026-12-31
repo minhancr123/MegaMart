@@ -86,6 +86,10 @@ export default function WarehousesPage() {
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (saving) return;
+    if (!!formData.ghnDistrictId !== !!formData.ghnShopId) {
+      toast.error("Cần nhập đủ cả mã quận GHN và mã cửa hàng GHN");
+      return;
+    }
     setSaving(true);
     try {
       if (editingWarehouse) {
@@ -321,6 +325,7 @@ export default function WarehousesPage() {
                   <TableHead>Tên kho</TableHead>
                   <TableHead>Địa chỉ</TableHead>
                   <TableHead>Điện thoại</TableHead>
+                  <TableHead>GHN</TableHead>
                   <TableHead>Sản phẩm</TableHead>
                   <TableHead>Trạng thái</TableHead>
                   <TableHead className="text-right">Thao tác</TableHead>
@@ -346,6 +351,17 @@ export default function WarehousesPage() {
                       {warehouse.address || "-"}
                     </TableCell>
                     <TableCell>{warehouse.phone || "-"}</TableCell>
+                    <TableCell>
+                      {warehouse.ghnDistrictId && warehouse.ghnShopId ? (
+                        <Badge variant="success" className="text-[10px]">
+                          Q:{warehouse.ghnDistrictId} · Shop:{warehouse.ghnShopId}
+                        </Badge>
+                      ) : (
+                        <Badge variant="destructive" className="text-[10px]">
+                          Chưa cấu hình
+                        </Badge>
+                      )}
+                    </TableCell>
                     <TableCell>
                       <Badge variant="outline">
                         {warehouse._count?.inventories || 0}
@@ -406,6 +422,7 @@ export default function WarehousesPage() {
                   <TableHead>Tên kho</TableHead>
                   <TableHead>Địa chỉ</TableHead>
                   <TableHead>Điện thoại</TableHead>
+                  <TableHead>GHN</TableHead>
                   <TableHead>Sản phẩm</TableHead>
                   <TableHead>Trạng thái</TableHead>
                   <TableHead className="text-right">Thao tác</TableHead>
@@ -413,10 +430,10 @@ export default function WarehousesPage() {
               </TableHeader>
               <TableBody>
                 {loading ? (
-                  <AdminTableSkeleton columns={7} rows={5} />
+                  <AdminTableSkeleton columns={8} rows={5} />
                 ) : (
                   <TableRow>
-                    <TableCell colSpan={7} className="p-0">
+                    <TableCell colSpan={8} className="p-0">
                       <AdminEmptyState
                         icon={WarehouseIcon}
                         title="Chưa có kho nào"

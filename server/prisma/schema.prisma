@@ -14,6 +14,8 @@ model User {
   passwordHash           String
   avatarUrl              String?
   name                   String?
+  phone                  String?
+  isActive               Boolean                 @default(true)
   role                   UserRole                @default(USER)
   createdAt              DateTime                @default(now())
   updatedAt              DateTime                @updatedAt
@@ -1569,6 +1571,10 @@ model CodRemittance {
   amount          BigInt
   allocatedAmount BigInt                    @default(0)
   note            String?                   @db.Text
+  status          String                    @default("ACTIVE") // ACTIVE | REVERSED
+  reversedAt      DateTime?
+  reversedBy      String?
+  reversalReason  String?                   @db.Text
   createdBy       String
   createdAt       DateTime                  @default(now())
   allocations     CodRemittanceAllocation[]

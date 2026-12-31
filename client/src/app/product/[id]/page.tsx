@@ -20,6 +20,8 @@ import { ProductGallery } from "@/components/product/ProductGallery";
 import { ProductInfo } from "@/components/product/ProductInfo";
 import { ProductSpecsSidebar } from "@/components/product/ProductSpecsSidebar";
 import { ProductTabs, ReviewItem } from "@/components/product/ProductTabs";
+import { ProductDetailSkeleton } from "@/components/product/ProductDetailSkeleton";
+import { pickDefaultVariant } from "@/lib/variantUtils";
 
 export default function ProductDetailPage() {
   const params = useParams();
@@ -36,8 +38,8 @@ export default function ProductDetailPage() {
   const [comment, setComment] = useState<string>("");
   const [loadingReviews, setLoadingReviews] = useState<boolean>(false);
   const [submittingReview, setSubmittingReview] = useState<boolean>(false);
-  // Index biến thể đang chọn - đồng bộ badge giảm giá trên gallery
-  const [selectedVariantIndex, setSelectedVariantIndex] = useState<number>(0);
+  // Biến thể đang chọn - đồng bộ ảnh gallery, giá và badge giảm giá
+  const [selectedVariantId, setSelectedVariantId] = useState<string | null>(null);
 
   useEffect(() => {
     const loadProduct = async () => {
@@ -96,7 +98,7 @@ export default function ProductDetailPage() {
 
   // Reset biến thể đang chọn mỗi khi sang sản phẩm khác
   useEffect(() => {
-    setSelectedVariantIndex(0);
+    setSelectedVariantId(null);
   }, [product?.id]);
 
   const handleAddToCart = async (variantId: string, quantity: number) => {
@@ -180,16 +182,7 @@ export default function ProductDetailPage() {
   };
 
   if (loading) {
-    return (
-      <div className="max-w-7xl mx-auto px-4 py-12">
-        <div className="flex flex-col items-center justify-center min-h-[400px] gap-4">
-          <div className="flex items-center justify-center">
-            <div className="w-12 h-12 rounded-full border-4 border-primary/20 border-t-primary animate-spin" />
-          </div>
-          <span className="text-muted-foreground font-medium text-sm animate-pulse">Đang tải thông tin sản phẩm...</span>
-        </div>
-      </div>
-    );
+    return <ProductDetailSkeleton />;
   }
 
   if (error || !product) {
@@ -210,8 +203,13 @@ export default function ProductDetailPage() {
     );
   }
 
-  // % giảm giá của biến thể đang chọn - hiện badge trên ảnh gallery
-  const activeVariant = product.variants?.[selectedVariantIndex] ?? product.variants?.[0];
+  // % giảm giá của biến thể đang chọn - hiện badge trên ảnh gallery.
+  // Mặc định chọn đúng biến thể rẻ nhất còn hàng (khớp giá "Từ ..." ở thẻ SP).
+  const defaultVariant = pickDefaultVariant(product.variants ?? []);
+  const activeVariant =
+    product.variants?.find((v) => v.id === selectedVariantId) ??
+    defaultVariant ??
+    undefined;
 
   const activeOriginal = activeVariant?.salePrice ? Number(activeVariant.price) : null;
   const activeCurrent = Number(
@@ -282,7 +280,8 @@ export default function ProductDetailPage() {
               onAddToCart={handleAddToCart}
               averageRating={averageRating}
               reviewCount={reviewCount}
-              onVariantChange={setSelectedVariantIndex}
+              selectedVariantId={activeVariant?.id ?? null}
+              onVariantChange={setSelectedVariantId}
             />
           </div>
         </div>

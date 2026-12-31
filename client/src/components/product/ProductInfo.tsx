@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { Product, Variant } from "@/interfaces/product";
 import {
   fetchProductAvailability,
@@ -28,6 +28,18 @@ import { toast } from "sonner";
 import { useRouter } from "next/navigation";
 import { useWishlistStore } from "@/store/wishlistStore";
 import { formatPrice } from "@/lib/utils";
+import {
+  buildDisplayVariantOptions,
+  getSpecOptionKeys,
+  getVariantColorHex,
+  getVariantColorName,
+  getVariantEffectivePrice,
+  getVariantOptionLabel,
+  getVariantSpecValues,
+  pickDefaultVariant,
+  prettyVariantKey,
+  type DisplayVariantOption,
+} from "@/lib/variantUtils";
 
 import { ProductMobileStickyBar } from "./ProductMobileStickyBar";
 
@@ -36,55 +48,24 @@ interface ProductInfoProps {
   onAddToCart: (variantId: string, quantity: number) => Promise<void>;
   averageRating?: number;
   reviewCount?: number;
-  /** Callback khi đổi biến thể - page dùng để đồng bộ badge giá trên gallery */
-  onVariantChange?: (index: number) => void;
+  /** Biến thể đang chọn (controlled từ trang chi tiết để đồng bộ gallery). */
+  selectedVariantId?: string | null;
+  /** Callback khi đổi biến thể - page dùng để đồng bộ ảnh + badge giá. */
+  onVariantChange?: (variantId: string) => void;
 }
-
-/**
- * Các key kỹ thuật trong attributes (crawler/meta), không phải tùy chọn
- * biến thể để hiển thị.
- *
- * Crawler nhét cả metadata của nguồn cào vào attributes: source, sourceUrl,
- * sourceCategory, stockStatus, gift. Nếu không chặn, trang chi tiết hiện luôn
- * dòng "sourceUrl: https://www.nguyenkim.com/..." cho khách xem.
- */
-const INTERNAL_ATTR_KEYS = new Set([
-  "specs",
-  "specsTable",
-  "rating",
-  "reviewCount",
-  "source",
-  "sourceUrl",
-  "sourceCategory",
-  "stockStatus",
-  "gift",
-]);
-
-/** Việt hóa tên key attribute tiếng Anh thường gặp. */
-const ATTR_LABEL_VI: Record<string, string> = {
-  color: "Màu sắc",
-  colors: "Màu sắc",
-  ram: "RAM",
-  rom: "Bộ nhớ trong",
-  storage: "Dung lượng",
-  size: "Kích thước",
-  screen: "Màn hình",
-};
-
-const prettyAttrKey = (key: string): string =>
-  ATTR_LABEL_VI[key.toLowerCase()] ?? key;
 
 export const ProductInfo = ({
   product,
   onAddToCart,
   averageRating = 4.8,
   reviewCount = 186,
+  selectedVariantId,
   onVariantChange,
 }: ProductInfoProps) => {
   const router = useRouter();
   const wishlist = useWishlistStore();
   const variants = product.variants || [];
-  const [selectedVariantIndex, setSelectedVariantIndex] = useState(0);
+  const [internalVariantId, setInternalVariantId] = useState<string | null>(null);
   const [quantity, setQuantity] = useState(1);
   const [isAdding, setIsAdding] = useState(false);
   const [availability, setAvailability] = useState<WarehouseAvailability[]>([]);
@@ -101,125 +82,130 @@ export const ProductInfo = ({
     };
   }, [product.id]);
 
-  const selectedVariant: Variant | undefined = variants[selectedVariantIndex] || variants[0];
+  const selectedVariant: Variant | undefined = useMemo(() => {
+    const preferredId = selectedVariantId ?? internalVariantId;
+    if (preferredId) {
+      const found = variants.find((v) => v.id === preferredId);
+      if (found) return found;
+    }
+    return pickDefaultVariant(variants) ?? undefined;
+  }, [variants, selectedVariantId, internalVariantId]);
 
-  const currentPrice = Number(
-    selectedVariant?.salePrice != null
-      ? selectedVariant.salePrice
-      : selectedVariant?.price ?? product.price ?? 0,
-  );
+  const effectivePrice = selectedVariant
+    ? getVariantEffectivePrice(selectedVariant)
+    : {
+        currentPrice: Number(product.price) || 0,
+        originalPrice: null,
+        discountPercent: null,
+      };
+  const currentPrice = effectivePrice.currentPrice;
   // Chỉ hiển thị khung giá sale khi DB thực sự có salePrice; không tự bịa giá gốc.
-  const originalPrice = selectedVariant?.salePrice
-    ? Number(selectedVariant.price)
-    : null;
-
-  const discountPercent =
-    selectedVariant?.discountPercent ||
-    (originalPrice != null && originalPrice > currentPrice
-      ? Math.round(((originalPrice - currentPrice) / originalPrice) * 100)
-      : null);
+  const originalPrice = effectivePrice.originalPrice;
+  const discountPercent = effectivePrice.discountPercent;
   const hasDiscount = originalPrice != null && originalPrice > currentPrice;
 
-  // Tên tùy chọn biến thể: ưu tiên key có giá trị KHÁC NHAU giữa các biến thể
-  // (vd Locker: "Kích thước màn hình" với 43"/50"/55"/65"). Fallback: key
-  // hiển thị được đầu tiên, cuối cùng là SKU.
-  const variantOptionKey = (() => {
-    if (variants.length === 0) return null;
-    const candidates: string[] = [];
-    for (const v of variants) {
-      const attrs = (v.attributes ?? {}) as Record<string, unknown>;
-      for (const k of Object.keys(attrs)) {
-        if (!INTERNAL_ATTR_KEYS.has(k) && !candidates.includes(k)) candidates.push(k);
-      }
+  const specOptionKeys = useMemo(() => getSpecOptionKeys(variants), [variants]);
+  const displayOptions = useMemo(
+    () => buildDisplayVariantOptions(variants),
+    [variants],
+  );
+  const selectedSpecValues = selectedVariant
+    ? getVariantSpecValues(selectedVariant, specOptionKeys)
+    : {};
+  const selectedColorName = getVariantColorName(selectedVariant);
+
+  const specRows = useMemo(
+    () =>
+      specOptionKeys
+        .map((key) => ({
+          key,
+          label: prettyVariantKey(key),
+          values: Array.from(
+            new Set(
+              displayOptions
+                .map((opt) => opt.specValues[key])
+                .filter((value) => Boolean(value)),
+            ),
+          ),
+        }))
+        .filter((row) => row.values.length > 1),
+    [displayOptions, specOptionKeys],
+  );
+
+  const allHaveSpecValues = specRows.every((row) =>
+    displayOptions.every((opt) => Boolean(opt.specValues[row.key])),
+  );
+  const colorCount = displayOptions.filter((opt) => Boolean(opt.colorName)).length;
+  const colorMode =
+    colorCount === 0
+      ? "none"
+      : colorCount === displayOptions.length
+        ? "all"
+        : "mixed";
+
+  const colorOptionsForSpecs = useMemo(() => {
+    if (colorMode !== "all") return [] as DisplayVariantOption[];
+    const seen = new Set<string>();
+    const list: DisplayVariantOption[] = [];
+    for (const opt of displayOptions) {
+      if (!opt.colorName) continue;
+      const matchesSpecs = specOptionKeys.every(
+        (key) =>
+          !selectedSpecValues[key] ||
+          opt.specValues[key] === selectedSpecValues[key],
+      );
+      if (!matchesSpecs) continue;
+      if (seen.has(opt.colorName)) continue;
+      seen.add(opt.colorName);
+      list.push(opt);
     }
-    const valOf = (v: Variant, k: string) => {
-      const val = (v.attributes as Record<string, unknown> | undefined)?.[k];
-      return val == null ? "" : String(val).trim();
-    };
-    return (
-      candidates.find((k) => new Set(variants.map((v) => valOf(v, k))).size > 1) ??
-      candidates.find((k) => variants.some((v) => valOf(v, k) !== "")) ??
-      null
+    return list;
+  }, [colorMode, displayOptions, selectedSpecValues, specOptionKeys]);
+
+  const useStructuredSelector =
+    displayOptions.length > 1 &&
+    ((specRows.length > 0 && allHaveSpecValues && colorMode !== "mixed") ||
+      (specRows.length === 0 && colorMode === "all"));
+
+  const showColorRow =
+    colorMode === "all" &&
+    colorOptionsForSpecs.length > 0 &&
+    (specRows.length === 0 || allHaveSpecValues);
+
+  const handleSelectVariant = (variant: Variant) => {
+    setQuantity(1);
+    setInternalVariantId(variant.id);
+    onVariantChange?.(variant.id);
+  };
+
+  const handleSelectSpecValue = (key: string, value: string) => {
+    const sameDimensions = displayOptions.filter(
+      (opt) =>
+        opt.specValues[key] === value &&
+        specOptionKeys.every(
+          (k) =>
+            k === key ||
+            !selectedSpecValues[k] ||
+            opt.specValues[k] === selectedSpecValues[k],
+        ),
     );
-  })();
-
-  /** Tên màu của biến thể, null nếu chưa được gán. */
-  const variantColorName = (v: Variant): string | null => {
-    const colors = Array.isArray(v.colors) ? (v.colors as { name?: string }[]) : [];
-    const name = colors[0]?.name?.trim();
-    return name ? name : null;
-  };
-
-  /**
-   * Các key cấu hình KHÁC NHAU giữa các biến thể (CPU, RAM, dung lượng...),
-   * bỏ key màu vì màu hiển thị riêng bằng chấm màu + tên.
-   */
-  const specOptionKeys: string[] = (() => {
-    if (variants.length === 0) return [];
-    const candidates: string[] = [];
-    for (const v of variants) {
-      const attrs = (v.attributes ?? {}) as Record<string, unknown>;
-      for (const k of Object.keys(attrs)) {
-        const lower = k.toLowerCase();
-        // Bỏ key màu (color/colors lẫn biến thể tiếng Việt) vì màu hiển thị
-        // riêng bằng chấm màu + tên, nếu không nhãn thành "Bạc / Bạc".
-        if (!INTERNAL_ATTR_KEYS.has(k) && lower !== "color" && lower !== "colors" &&
-            lower !== "mau" && lower !== "mausac" && lower !== "mau_sac" && lower !== "colour" &&
-            !candidates.includes(k)) {
-          candidates.push(k);
-        }
-      }
-    }
-    const valOf = (v: Variant, k: string) => {
-      const val = (v.attributes as Record<string, unknown> | undefined)?.[k];
-      return val == null ? "" : String(val).trim();
-    };
-    return candidates.filter((k) => new Set(variants.map((v) => valOf(v, k))).size > 1);
-  })();
-
-  /**
-   * Nhãn 1 hàng cho một biến thể: cấu hình + màu gộp lại.
-   * Ví dụ: "i5 / 8GB / 512GB", "Ceramic Patina", "Core 7 / 16GB / Vàng".
-   * SKU chỉ hiện khi không còn gì khác để hiện.
-   */
-  const variantOptionValue = (v: Variant): string => {
-    const attrs = (v.attributes ?? {}) as Record<string, unknown>;
-    const parts = specOptionKeys
-      .map((k) => {
-        const val = attrs[k];
-        return val == null ? "" : String(val).trim();
-      })
-      .filter(Boolean);
-    const colorName = variantColorName(v);
-    if (colorName) parts.push(colorName);
-    if (parts.length > 0) return parts.join(" / ");
-
-    if (variantOptionKey) {
-      const val = (v.attributes as Record<string, unknown> | undefined)?.[variantOptionKey];
-      if (val != null && String(val).trim() !== "") return String(val);
-    }
-    return v.sku;
-  };
-
-  /** Mã màu để tô chấm tròn bên cạnh nút, null nếu không xác định được. */
-  const variantColorHex = (v: Variant): string | null => {
-    const colors = Array.isArray(v.colors) ? (v.colors as { hex?: string }[]) : [];
-    const hex = colors[0]?.hex?.trim();
-    return hex && /^#[0-9a-f]{3,8}$/i.test(hex) ? hex : null;
-  };
-
-  // Đa số biến thể có tên màu thì hiện dạng chọn màu thay vì liệt kê phiên bản.
-  // Yêu cầu phần lớn có màu, tránh trường hợp 3 biến thể mà chỉ 1 có tên màu
-  // thì 2 nút còn lại lại rơi về hiện SKU.
-  const hasColorOptions =
-    variants.length > 1 &&
-    variants.filter((v) => variantColorName(v) != null).length >= Math.ceil(variants.length / 2);
-
-  const selectedColorName = selectedVariant ? variantColorName(selectedVariant) : null;
-
-  const handleSelectVariant = (idx: number) => {
-    setSelectedVariantIndex(idx);
-    onVariantChange?.(idx);
+    const pool = sameDimensions.length
+      ? sameDimensions
+      : displayOptions.filter((opt) => opt.specValues[key] === value);
+    const pick =
+      pool.find(
+        (opt) =>
+          selectedColorName != null &&
+          opt.colorName === selectedColorName &&
+          !opt.outOfStock,
+      ) ??
+      pool.find((opt) => !opt.outOfStock) ??
+      pool.find(
+        (opt) =>
+          selectedColorName != null && opt.colorName === selectedColorName,
+      ) ??
+      pool[0];
+    if (pick) handleSelectVariant(pick.variant);
   };
 
   // Hết hàng khi biến thể đang chọn tồn kho <= 0
@@ -314,11 +300,11 @@ export const ProductInfo = ({
         </Badge>
       </div>
 
-      {/* 4. Chọn biến thể (vd: Kích thước màn hình: 55") */}
-      {variants.length > 1 && (
-        <div className="space-y-2">
+      {/* 4. Chọn biến thể: bộ lọc theo dung lượng + màu, gộp biến thể trùng nguồn */}
+      {displayOptions.length > 1 && (
+        <div className="space-y-3">
           <label className="text-sm text-foreground block">
-            {hasColorOptions && specOptionKeys.length === 0 ? (
+            {specRows.length === 0 && colorMode === "all" ? (
               <>
                 <span className="text-muted-foreground">Màu sắc: </span>
                 <span className="font-bold">{selectedColorName ?? "—"}</span>
@@ -326,66 +312,142 @@ export const ProductInfo = ({
             ) : (
               <>
                 <span className="text-muted-foreground">Phiên bản: </span>
-                <span className="font-bold">{variantOptionValue(selectedVariant ?? variants[0])}</span>
+                <span className="font-bold">
+                  {selectedVariant
+                    ? getVariantOptionLabel(selectedVariant, specOptionKeys)
+                    : "—"}
+                </span>
               </>
             )}
           </label>
-          <div className="flex flex-wrap gap-2.5">
-            {(() => {
-              // Hai variant có thể trùng nhãn 1 hàng (cùng cấu hình + màu nhưng
-              // khác nhà cung cấp/giá, vd 2 bản MacBook Neo 256GB/Bạc). Nhãn
-              // trùng thì kèm giá; trùng cả giá thì kèm nốt SKU. Nhãn duy nhất
-              // giữ gọn không kèm gì.
-              const baseLabels = variants.map(variantOptionValue);
-              const priceOf = (v: Variant) => Number(v.salePrice ?? v.price ?? 0);
-              const labelCounts = new Map<string, number>();
-              const comboCounts = new Map<string, number>();
-              baseLabels.forEach((l, i) => {
-                labelCounts.set(l, (labelCounts.get(l) ?? 0) + 1);
-                const k = `${l}||${priceOf(variants[i])}`;
-                comboCounts.set(k, (comboCounts.get(k) ?? 0) + 1);
-              });
-              return variants.map((variant, idx) => {
-                const isSelected = selectedVariantIndex === idx;
-                const base = baseLabels[idx];
-                const price = priceOf(variant);
-                let label = base;
-                if ((labelCounts.get(base) ?? 0) > 1) {
-                  label = price > 0 ? `${base} · ${formatPrice(price)}` : base;
-                  if ((comboCounts.get(`${base}||${price}`) ?? 0) > 1) {
-                    label = `${label} · ${variant.sku}`;
-                  }
-                }
-              const hex = variantColorHex(variant);
-              const soldOut = Number(variant.stock ?? 0) <= 0;
 
-              return (
-                <button
-                  key={variant.id || idx}
-                  onClick={() => handleSelectVariant(idx)}
-                  aria-pressed={isSelected}
-                  title={label}
-                  className={`inline-flex items-center gap-2 px-4 py-2 rounded-xl text-xs sm:text-sm font-semibold border transition-all cursor-pointer ${
-                    isSelected
-                      ? "border-primary bg-primary/10 text-primary shadow-sm ring-1 ring-primary"
-                      : "border-border bg-card text-foreground hover:border-primary/40"
-                  } ${soldOut ? "opacity-50" : ""}`}
-                >
-                  {/* Chấm màu: viền mảnh quanh chấm để màu sáng vẫn thấy trên nền trắng */}
-                  {hex && (
-                    <span
-                      aria-hidden="true"
-                      className="w-4 h-4 rounded-full shrink-0 border border-black/15 shadow-[0_0_0_1.5px_rgba(255,255,255,0.9)]"
-                      style={{ backgroundColor: hex }}
-                    />
-                  )}
-                  {label}
-                  {soldOut && <span className="text-[10px] font-normal opacity-70">(hết hàng)</span>}
-                </button>
+          {useStructuredSelector ? (
+            <div className="space-y-3">
+              {specRows.map((row) => {
+                const selectedValue = selectedSpecValues[row.key] || "";
+                return (
+                  <div key={row.key} className="space-y-1.5">
+                    <p className="text-xs text-muted-foreground">
+                      {row.label}:{" "}
+                      <span className="font-semibold text-foreground">
+                        {selectedValue || "—"}
+                      </span>
+                    </p>
+                    <div className="flex flex-wrap gap-2">
+                      {row.values.map((value) => {
+                        const active = selectedValue === value;
+                        const anyInStock = displayOptions.some(
+                          (opt) =>
+                            opt.specValues[row.key] === value && !opt.outOfStock,
+                        );
+                        return (
+                          <button
+                            key={value}
+                            type="button"
+                            aria-pressed={active}
+                            aria-label={`${row.label} ${value}`}
+                            onClick={() => handleSelectSpecValue(row.key, value)}
+                            className={`inline-flex items-center gap-2 rounded-xl border px-4 py-2 text-xs sm:text-sm font-semibold transition-all cursor-pointer ${
+                              active
+                                ? "border-primary bg-primary/10 text-primary shadow-sm ring-1 ring-primary"
+                                : "border-border bg-card text-foreground hover:border-primary/40"
+                            } ${!anyInStock ? "opacity-50" : ""}`}
+                          >
+                            {value}
+                            {!anyInStock && (
+                              <span className="text-[10px] font-normal opacity-70">
+                                (hết hàng)
+                              </span>
+                            )}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
                 );
-              });
-            })()}
-          </div>
+              })}
+
+              {showColorRow && (
+                <div className="space-y-1.5">
+                  <p className="text-xs text-muted-foreground">
+                    Màu sắc:{" "}
+                    <span className="font-semibold text-foreground">
+                      {selectedColorName ?? "—"}
+                    </span>
+                  </p>
+                  <div className="flex flex-wrap gap-2">
+                    {colorOptionsForSpecs.map((opt) => {
+                      const active =
+                        selectedColorName != null &&
+                        opt.colorName === selectedColorName;
+                      return (
+                        <button
+                          key={opt.colorName || opt.key}
+                          type="button"
+                          aria-pressed={active}
+                          aria-label={opt.colorName || opt.label}
+                          onClick={() => handleSelectVariant(opt.variant)}
+                          className={`inline-flex items-center gap-2 rounded-xl border px-3.5 py-2 text-xs sm:text-sm font-semibold transition-all cursor-pointer ${
+                            active
+                              ? "border-primary bg-primary/10 text-primary shadow-sm ring-1 ring-primary"
+                              : "border-border bg-card text-foreground hover:border-primary/40"
+                          } ${opt.outOfStock ? "opacity-50" : ""}`}
+                        >
+                          {opt.colorHex ? (
+                            <span
+                              aria-hidden="true"
+                              className="h-4 w-4 shrink-0 rounded-full border border-black/15 shadow-[0_0_0_1.5px_rgba(255,255,255,0.9)]"
+                              style={{ backgroundColor: opt.colorHex }}
+                            />
+                          ) : null}
+                          {opt.colorName}
+                          {opt.outOfStock && (
+                            <span className="text-[10px] font-normal opacity-70">
+                              (hết hàng)
+                            </span>
+                          )}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+              )}
+            </div>
+          ) : (
+            <div className="flex flex-wrap gap-2">
+              {displayOptions.map((opt) => {
+                const active = selectedVariant?.id === opt.variant.id;
+                return (
+                  <button
+                    key={opt.variant.id || opt.key}
+                    type="button"
+                    aria-pressed={active}
+                    aria-label={opt.label}
+                    onClick={() => handleSelectVariant(opt.variant)}
+                    className={`inline-flex items-center gap-2 rounded-xl border px-4 py-2 text-xs sm:text-sm font-semibold transition-all cursor-pointer ${
+                      active
+                        ? "border-primary bg-primary/10 text-primary shadow-sm ring-1 ring-primary"
+                        : "border-border bg-card text-foreground hover:border-primary/40"
+                    } ${opt.outOfStock ? "opacity-50" : ""}`}
+                  >
+                    {opt.colorHex && (
+                      <span
+                        aria-hidden="true"
+                        className="h-4 w-4 shrink-0 rounded-full border border-black/15 shadow-[0_0_0_1.5px_rgba(255,255,255,0.9)]"
+                        style={{ backgroundColor: opt.colorHex }}
+                      />
+                    )}
+                    {opt.label}
+                    {opt.outOfStock && (
+                      <span className="text-[10px] font-normal opacity-70">
+                        (hết hàng)
+                      </span>
+                    )}
+                  </button>
+                );
+              })}
+            </div>
+          )}
         </div>
       )}
 

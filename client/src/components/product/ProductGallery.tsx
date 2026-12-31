@@ -2,7 +2,7 @@
 
 import { useEffect, useMemo, useState } from "react";
 import Image from "next/image";
-import { ZoomIn, Package } from "lucide-react";
+import { ZoomIn, Package, Loader2 } from "lucide-react";
 import { handleImageError } from "@/lib/imageUtils";
 
 interface ProductImage {
@@ -28,6 +28,7 @@ interface ProductGalleryProps {
 
 export const ProductGallery = ({ images = [], descriptionImages = [], productName, discountPercent, variantId }: ProductGalleryProps) => {
   const [selectedIndex, setSelectedIndex] = useState(0);
+  const [loadedUrl, setLoadedUrl] = useState<string | null>(null);
 
   /**
    * Sắp xếp ảnh: ảnh của biến thể đang chọn LUÔN lên trước, ảnh chung xếp sau.
@@ -75,6 +76,10 @@ export const ProductGallery = ({ images = [], descriptionImages = [], productNam
   }, [variantId]);
 
   const currentImage = validImages[selectedIndex] || validImages[0];
+  const currentImageUrl = currentImage?.url;
+  // So theo URL thay vì reset bằng effect: ảnh cache có thể bắn onLoad trước
+  // effect và nếu reset kiểu đó ảnh sẽ bị kẹt ở trạng thái loading.
+  const imageLoaded = !currentImageUrl || loadedUrl === currentImageUrl;
 
   return (
     <div className="flex flex-col gap-4 items-start w-full">
@@ -93,14 +98,31 @@ export const ProductGallery = ({ images = [], descriptionImages = [], productNam
         </div>
         {currentImage?.url ? (
           <div className="relative w-full h-full flex items-center justify-center">
+            {!imageLoaded && (
+              <div
+                className="absolute inset-0 z-[1] flex items-center justify-center"
+                aria-label="Đang tải hình ảnh sản phẩm"
+                role="status"
+              >
+                <div className="absolute inset-0 animate-pulse rounded-xl bg-muted" />
+                <Loader2 className="relative h-7 w-7 animate-spin text-muted-foreground" />
+              </div>
+            )}
             <Image
+              key={currentImage.url}
               src={currentImage.url}
               alt={currentImage.alt || productName}
               fill
               priority
               sizes="(min-width: 1024px) 500px, 100vw"
-              className="object-contain transition-transform duration-500 group-hover:scale-105"
-              onError={handleImageError}
+              className={`object-contain transition-all duration-500 group-hover:scale-105 ${
+                imageLoaded ? "opacity-100" : "opacity-0"
+              }`}
+              onLoad={() => setLoadedUrl(currentImage.url)}
+              onError={(event) => {
+                handleImageError(event);
+                setLoadedUrl(currentImage.url);
+              }}
             />
           </div>
         ) : (

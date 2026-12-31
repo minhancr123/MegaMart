@@ -15,7 +15,7 @@ const TABS = ["ALL", "ISSUED", "FAILED", "PENDING"];
 export default function AdminEInvoicesPage() {
   const [rows, setRows] = useState<any[]>([]);
   const [status, setStatus] = useState("ALL");
-  const [loading, setLoading] = useState(false);
+  const [loading, setLoading] = useState(true);
   const load = async (st = status) => {
     setLoading(true);
     try {

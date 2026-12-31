@@ -9,6 +9,8 @@ export interface CompareItem {
 
 interface CompareState {
   items: CompareItem[];
+  hasHydrated: boolean;
+  setHasHydrated: () => void;
   toggle: (product: Product) => void;
   remove: (productId: string) => void;
   clear: () => void;
@@ -19,6 +21,8 @@ export const useCompareStore = create<CompareState>()(
   persist(
     (set, get) => ({
       items: [],
+      hasHydrated: false,
+      setHasHydrated: () => set({ hasHydrated: true }),
       toggle: (product) => {
         const exists = get().items.some((i) => i.id === product.id);
         if (exists) {
@@ -31,6 +35,12 @@ export const useCompareStore = create<CompareState>()(
       clear: () => set({ items: [] }),
       exists: (productId) => get().items.some((i) => i.id === productId),
     }),
-    { name: "compare-storage" }
+    {
+      name: "compare-storage",
+      partialize: (state) => ({ items: state.items }),
+      onRehydrateStorage: () => (state) => {
+        state?.setHasHydrated();
+      },
+    }
   )
 );

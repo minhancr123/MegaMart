@@ -23,7 +23,7 @@ const STATUS_LABELS: Record<string, string> = {
 export default function ShippingQuotesPage() {
   const [quotes, setQuotes] = useState<ManualShippingQuote[]>([]);
   const [status, setStatus] = useState<string>("PENDING");
-  const [loading, setLoading] = useState(false);
+  const [loading, setLoading] = useState(true);
   const [busyId, setBusyId] = useState<string | null>(null);
   const [fees, setFees] = useState<Record<string, string>>({});
   const [notes, setNotes] = useState<Record<string, string>>({});

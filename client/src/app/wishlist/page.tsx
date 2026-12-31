@@ -4,7 +4,7 @@ import Header from '@/components/Header';
 import Footer from '@/components/Footer';
 import { ProductCard } from '@/components/product/ProductCard';
 import { useWishlistStore } from '@/store/wishlistStore';
-import { Heart, ShoppingCart, Trash2 } from 'lucide-react';
+import { Heart, ShoppingCart, Trash2, Loader2 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import Link from 'next/link';
 
@@ -23,11 +23,18 @@ export default function WishlistPage() {
               Sản phẩm yêu thích
             </h1>
             <p className="text-slate-600">
-              Bạn có {wishlist.items.length} sản phẩm trong danh sách yêu thích
+              {wishlist.hasHydrated
+                ? `Bạn có ${wishlist.items.length} sản phẩm trong danh sách yêu thích`
+                : "Đang tải danh sách yêu thích..."}
             </p>
           </div>
 
-          {wishlist.items.length === 0 ? (
+          {!wishlist.hasHydrated ? (
+            <div className="flex flex-col items-center justify-center gap-3 py-20 text-muted-foreground">
+              <Loader2 className="h-7 w-7 animate-spin text-primary" />
+              <p className="text-sm font-medium">Đang tải danh sách yêu thích...</p>
+            </div>
+          ) : wishlist.items.length === 0 ? (
             /* Empty State */
             <div className="text-center py-20">
               <div className="w-24 h-24 bg-slate-100 dark:bg-gray-800 rounded-full flex items-center justify-center mx-auto mb-6">

@@ -14,7 +14,7 @@ export default function AdminPayablesSummaryPage() {
   const [data, setData] = useState<any>(null);
   const [search, setSearch] = useState("");
   const [onlyDebt, setOnlyDebt] = useState(true);
-  const [loading, setLoading] = useState(false);
+  const [loading, setLoading] = useState(true);
   const [exporting, setExporting] = useState(false);
 
   const load = async () => {

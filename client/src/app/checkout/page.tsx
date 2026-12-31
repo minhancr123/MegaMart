@@ -37,8 +37,8 @@ import { getMyWallet } from "@/lib/walletApi";
 
 export default function CheckoutPage() {
   const router = useRouter();
-  const { cart, refreshCart } = useCart();
-  const { user } = useAuthStore();
+  const { cart, refreshCart, loading: cartLoading } = useCart();
+  const { user, hasHydrated } = useAuthStore();
   const cartStore = useCartStore();
   const [loading, setLoading] = useState(false);
   const [feeError, setFeeError] = useState<string | null>(null);
@@ -495,6 +495,17 @@ export default function CheckoutPage() {
       setLoading(false);
     }
   };
+
+  if (!hasHydrated || cartLoading) {
+    return (
+      <div className="min-h-[60vh] flex flex-col items-center justify-center gap-3 px-4">
+        <Loader2 className="h-8 w-8 animate-spin text-primary" />
+        <p className="text-sm font-medium text-muted-foreground">
+          Đang tải thông tin thanh toán...
+        </p>
+      </div>
+    );
+  }
 
   return (
     <div className="max-w-5xl mx-auto p-6">

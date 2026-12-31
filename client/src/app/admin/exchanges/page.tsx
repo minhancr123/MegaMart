@@ -25,7 +25,7 @@ const ITEMS = (v: any) => (Array.isArray(v) ? v : []);
 export default function AdminExchangesPage() {
   const [rows, setRows] = useState<any[]>([]);
   const [status, setStatus] = useState("REQUESTED");
-  const [loading, setLoading] = useState(false);
+  const [loading, setLoading] = useState(true);
   const [busyId, setBusyId] = useState<string | null>(null);
   const [notes, setNotes] = useState<Record<string, string>>({});
 

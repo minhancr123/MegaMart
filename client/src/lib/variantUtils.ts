@@ -300,3 +300,16 @@ export function pickDefaultVariant(variants: Variant[]): Variant | null {
   const options = buildDisplayVariantOptions(variants);
   return pickBestVariantOption(options)?.variant ?? variants[0] ?? null;
 }
+
+/** Giá thấp nhất đang bán của sản phẩm (khớp nhãn "Từ ..." trên ProductCard). */
+export function getProductMinPrice(product: {
+  variants?: Variant[];
+  price?: number | string | null;
+}): number {
+  const prices = (product.variants ?? [])
+    .map((v) => getVariantEffectivePrice(v).currentPrice)
+    .filter((price) => Number.isFinite(price) && price > 0);
+  if (prices.length) return Math.min(...prices);
+  const fallback = Number(product.price);
+  return Number.isFinite(fallback) && fallback > 0 ? fallback : 0;
+}

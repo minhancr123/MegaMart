@@ -17,6 +17,7 @@ import Link from "next/link";
 import { Pagination } from "@/components/ui/pagination";
 import { ProductsGridSkeleton } from "@/components/ui/skeleton";
 import { track } from "@/lib/eventTracker";
+import { getProductMinPrice } from "@/lib/variantUtils";
 
 // Gợi ý khi tìm kiếm không ra gì
 const POPULAR_SEARCHES = [
@@ -120,27 +121,17 @@ function SearchPageContent() {
 
     // Lọc theo khoảng giá áp dụng
     if (appliedPriceRange.min !== undefined) {
-      list = list.filter(
-        (p) => Number(p.variants?.[0]?.salePrice || p.variants?.[0]?.price || p.price || 0) >= appliedPriceRange.min!
-      );
+      list = list.filter((p) => getProductMinPrice(p) >= appliedPriceRange.min!);
     }
     if (appliedPriceRange.max !== undefined) {
-      list = list.filter(
-        (p) => Number(p.variants?.[0]?.salePrice || p.variants?.[0]?.price || p.price || 0) <= appliedPriceRange.max!
-      );
+      list = list.filter((p) => getProductMinPrice(p) <= appliedPriceRange.max!);
     }
 
     // Sắp xếp
     if (sortBy === "price-asc") {
-      list.sort(
-        (a, b) =>
-          Number(a.variants?.[0]?.price || a.price || 0) - Number(b.variants?.[0]?.price || b.price || 0)
-      );
+      list.sort((a, b) => getProductMinPrice(a) - getProductMinPrice(b));
     } else if (sortBy === "price-desc") {
-      list.sort(
-        (a, b) =>
-          Number(b.variants?.[0]?.price || b.price || 0) - Number(a.variants?.[0]?.price || a.price || 0)
-      );
+      list.sort((a, b) => getProductMinPrice(b) - getProductMinPrice(a));
     } else if (sortBy === "newest") {
       list.sort(
         (a, b) => new Date(b.createdAt || 0).getTime() - new Date(a.createdAt || 0).getTime()

@@ -4,7 +4,7 @@ import { useState } from 'react';
 import Header from '@/components/Header';
 import Footer from '@/components/Footer';
 import { useCompareStore } from '@/store/compareStore';
-import { Scale, X, ShoppingCart, Check, Minus } from 'lucide-react';
+import { Scale, X, ShoppingCart, Check, Minus, Loader2 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import Link from 'next/link';
 import Image from 'next/image';
@@ -13,6 +13,12 @@ import { formatPrice, getErrorMessage } from '@/lib/utils';
 import { useAuthStore } from '@/store/authStore';
 import { useCartStore } from '@/store/cartStore';
 import { addToCart } from '@/lib/cartApi';
+import {
+  buildDisplayVariantOptions,
+  getProductMinPrice,
+  getVariantEffectivePrice,
+  pickDefaultVariant,
+} from '@/lib/variantUtils';
 
 export default function ComparePage() {
   const compare = useCompareStore();
@@ -25,7 +31,8 @@ export default function ComparePage() {
     .filter(Boolean);
 
   const handleAddToCart = async (product: any) => {
-    const variantId = product.variants?.[0]?.id;
+    const variant = pickDefaultVariant(product.variants ?? []);
+    const variantId = variant?.id;
     if (!variantId) {
       toast.error("Sản phẩm chưa có biến thể để thêm vào giỏ");
       return;
@@ -36,11 +43,12 @@ export default function ComparePage() {
     }
     try {
       await addToCart(user.id, variantId, 1);
-      const variant = product.variants?.[0];
       cartStore.addItem({
         id: parseInt(variantId) || 1,
         name: product.name,
-        price: Number(variant?.salePrice || variant?.price || product.price || 0),
+        price: variant
+          ? getVariantEffectivePrice(variant).currentPrice
+          : getProductMinPrice(product),
         quantity: 1,
         imageUrl: product.images?.[0]?.url || product.imageUrl || "",
       });
@@ -62,11 +70,18 @@ export default function ComparePage() {
               So sánh sản phẩm
             </h1>
             <p className="text-slate-600 dark:text-gray-400">
-              Bạn đang so sánh {products.length} sản phẩm (tối đa 4)
+              {compare.hasHydrated
+                ? `Bạn đang so sánh ${products.length} sản phẩm (tối đa 4)`
+                : "Đang tải danh sách so sánh..."}
             </p>
           </div>
 
-          {products.length === 0 ? (
+          {!compare.hasHydrated ? (
+            <div className="flex flex-col items-center justify-center gap-3 py-20 text-muted-foreground">
+              <Loader2 className="h-7 w-7 animate-spin text-primary" />
+              <p className="text-sm font-medium">Đang tải danh sách so sánh...</p>
+            </div>
+          ) : products.length === 0 ? (
             /* Empty State */
             <div className="text-center py-20">
               <div className="w-24 h-24 bg-slate-100 dark:bg-gray-800 rounded-full flex items-center justify-center mx-auto mb-6">
@@ -152,7 +167,10 @@ export default function ComparePage() {
                         {products.map((product: any) => (
                           <td key={product.id} className="p-6 text-center">
                             <div className="text-xl font-bold text-indigo-600 dark:text-indigo-400">
-                              {product.price ? formatPrice(product.price) : 'Liên hệ'}
+                              {(() => {
+                                const minPrice = getProductMinPrice(product);
+                                return minPrice > 0 ? formatPrice(minPrice) : 'Liên hệ';
+                              })()}
                             </div>
                           </td>
                         ))}
@@ -205,7 +223,7 @@ export default function ComparePage() {
                         </td>
                         {products.map((product: any) => (
                           <td key={product.id} className="p-6 text-center text-slate-600 dark:text-gray-400">
-                            {product.variants?.length || 0} biến thể
+                            {buildDisplayVariantOptions(product.variants ?? []).length || 0} biến thể
                           </td>
                         ))}
                       </tr>

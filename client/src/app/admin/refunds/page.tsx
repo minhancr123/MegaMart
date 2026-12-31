@@ -28,7 +28,7 @@ export default function AdminRefundsPage() {
   const [rows, setRows] = useState<any[]>([]);
   const [status, setStatus] = useState("PENDING");
   const [search, setSearch] = useState("");
-  const [loading, setLoading] = useState(false);
+  const [loading, setLoading] = useState(true);
   const [busyId, setBusyId] = useState<string | null>(null);
   const [notes, setNotes] = useState<Record<string, string>>({});
 

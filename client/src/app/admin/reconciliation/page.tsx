@@ -21,7 +21,7 @@ export default function ReconciliationPage() {
   const [quotes, setQuotes] = useState<any[]>([]);
   const [remittances, setRemittances] = useState<any[]>([]);
   const [remitSaving, setRemitSaving] = useState(false);
-  const [loading, setLoading] = useState(false);
+  const [loading, setLoading] = useState(true);
   const [codSearch, setCodSearch] = useState("");
   const [codStatus, setCodStatus] = useState("ALL");
   const [codFrom, setCodFrom] = useState("");
@@ -63,6 +63,9 @@ export default function ReconciliationPage() {
           Tải lại
         </Button>
       </div>
+      {loading && (
+        <p className="text-sm font-medium text-muted-foreground">Đang tải dữ liệu đối soát...</p>
+      )}
       <Card className="p-6 space-y-3">
         <h2 className="text-xl font-semibold">Giao dịch cần kiểm tra</h2>
         <p className="text-sm text-muted-foreground">
@@ -70,7 +73,7 @@ export default function ReconciliationPage() {
           hoàn. Các giao dịch sai số tiền, sai tài khoản hoặc đến sau hủy không
           tự chuyển đơn sang đã thanh toán.
         </p>
-        {!receipts.length && <p>Không có giao dịch cần kiểm tra.</p>}
+        {!loading && !receipts.length && <p>Không có giao dịch cần kiểm tra.</p>}
         {receipts.map((r) => (
           <div key={r.id} className="border rounded-lg p-3 space-y-1">
             <p>
@@ -206,7 +209,7 @@ export default function ReconciliationPage() {
             Lọc chứng từ
           </Button>
         </div>
-        {!remittances.length && (
+        {!loading && !remittances.length && (
           <p className="text-sm text-muted-foreground">Không có chứng từ COD phù hợp.</p>
         )}
         {remittances.map((r) => (
@@ -295,7 +298,7 @@ export default function ReconciliationPage() {
           Dành cho đơn hàng nặng/cồng kềnh hoặc không tự động tính cước được.
           Duyệt kèm phí vận chuyển để khách có thể đặt hàng.
         </p>
-        {!quotes.length && <p>Không có yêu cầu báo giá.</p>}
+        {!loading && !quotes.length && <p>Không có yêu cầu báo giá.</p>}
         {quotes.map((q) => (
           <div key={q.id} className="border rounded-lg p-3 space-y-2 text-sm">
             <p>
@@ -386,7 +389,7 @@ export default function ReconciliationPage() {
           Thông báo đã được lưu và thử lại tự động. Sau khi xử lý nguyên nhân,
           có thể yêu cầu chạy lại.
         </p>
-        {!failures.length && <p>Không có thông báo thất bại.</p>}
+        {!loading && !failures.length && <p>Không có thông báo thất bại.</p>}
         {failures.map((f) => (
           <div key={f.id} className="border rounded-lg p-3 space-y-2">
             <p>

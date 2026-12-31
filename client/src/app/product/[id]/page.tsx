@@ -21,7 +21,7 @@ import { ProductInfo } from "@/components/product/ProductInfo";
 import { ProductSpecsSidebar } from "@/components/product/ProductSpecsSidebar";
 import { ProductTabs, ReviewItem } from "@/components/product/ProductTabs";
 import { ProductDetailSkeleton } from "@/components/product/ProductDetailSkeleton";
-import { pickDefaultVariant } from "@/lib/variantUtils";
+import { getVariantEffectivePrice, pickDefaultVariant } from "@/lib/variantUtils";
 
 export default function ProductDetailPage() {
   const params = useParams();
@@ -68,7 +68,10 @@ export default function ProductDetailPage() {
         // Lưu vào danh sách đã xem gần đây
         if (productData?.id && productData?.name) {
           const primaryImage = productData.images?.find((img: any) => img.isPrimary);
-          const price = productData.variants?.[0]?.price ?? productData.price ?? 0;
+          const recentVariant = pickDefaultVariant(productData.variants ?? []);
+          const price = recentVariant
+            ? getVariantEffectivePrice(recentVariant).currentPrice
+            : Number(productData.price ?? 0);
           addRecentlyViewed({
             id: productData.id,
             name: productData.name,

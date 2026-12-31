@@ -17,6 +17,8 @@ interface ProductImage {
 
 interface ProductGalleryProps {
   images?: ProductImage[];
+  /** Ảnh minh hoạ trong bài mô tả — không đưa vào gallery sản phẩm. */
+  descriptionImages?: string[];
   productName: string;
   /** % giảm giá của biến thể đang chọn - hiện badge góc trái ảnh chính */
   discountPercent?: number | null;
@@ -24,7 +26,7 @@ interface ProductGalleryProps {
   variantId?: string | null;
 }
 
-export const ProductGallery = ({ images = [], productName, discountPercent, variantId }: ProductGalleryProps) => {
+export const ProductGallery = ({ images = [], descriptionImages = [], productName, discountPercent, variantId }: ProductGalleryProps) => {
   const [selectedIndex, setSelectedIndex] = useState(0);
 
   /**
@@ -39,15 +41,15 @@ export const ProductGallery = ({ images = [], productName, discountPercent, vari
   /**
    * Sắp xếp ảnh: ảnh của biến thể đang chọn LUÔN lên trước, ảnh chung xếp sau.
    *
-   * Chỉ lấy ảnh SẢN PHẨM. Ảnh minh họa trong bài mô tả (bảng thông số,
-   * infographic) vẫn nằm trong ProductImage nhưng được đẩy sang displayOrder
-   * lớn hơn 1000 và chuyển vào descriptionImages, nên phải chặn lại ở đây —
-   * nếu không bảng thông số lại hiện ở vị trí đầu gallery.
-   *
-   * Lỗi cũ: gộp hai nhóm rồi sort chung theo isPrimary/displayOrder, nên ảnh
-   * chung có displayOrder nhỏ sẽ nhảy lên vị trí 0 và đè ảnh của màu đang chọn.
+   * Chỉ lấy ảnh SẢN PHẨM, loại ảnh minh hoạ thật sự nằm trong descriptionImages.
+   * Trước đây code lọc cứng displayOrder < 1000, nhưng dữ liệu nhập/gộp sản
+   * phẩm có ảnh gallery hợp lệ với displayOrder >= 1000 (6504 ảnh, 92 sản phẩm
+   * chỉ có ảnh >= 1000) nên gallery bị trống dù sản phẩm có ảnh.
    */
-  const productImages = useMemo(() => images.filter((i) => (i.displayOrder ?? 0) < 1000), [images]);
+  const productImages = useMemo(() => {
+    const descUrls = new Set(descriptionImages.filter(Boolean));
+    return images.filter((i) => !descUrls.has(i.url));
+  }, [images, descriptionImages]);
 
   const validImages = useMemo(() => {
     const byOrder = (a: ProductImage, b: ProductImage) => {
@@ -58,8 +60,12 @@ export const ProductGallery = ({ images = [], productName, discountPercent, vari
       .filter((i) => variantId && i.variantId === variantId)
       .sort(byOrder);
     const shared = productImages.filter((i) => !i.variantId).sort(byOrder);
-    // KHÔNG fallback sang ảnh của biến thể khác: ảnh Trắng hiện làm ảnh chính
-    // khi khách chọn Đen thì sai hoàn toàn, thà hiện "Chưa có hình ảnh".
+    // Nếu biến thể đang chọn không có ảnh riêng và cũng không có ảnh chung,
+    // fallback về ảnh sản phẩm (ưu tiên ảnh chính) thay vì để trống gallery.
+    // Một số sản phẩm gộp biến thể bị thiếu/gán lệch variantId ảnh.
+    if (!forVariant.length && !shared.length) {
+      return [...productImages].sort(byOrder);
+    }
     return [...forVariant, ...shared];
   }, [productImages, variantId]);
 

@@ -267,6 +267,7 @@ export default function ProductDetailPage() {
             <div className="lg:col-span-6 w-full">
               <ProductGallery
                 images={product.images}
+                descriptionImages={product.descriptionImages}
                 productName={product.name}
                 discountPercent={activeDiscount}
                 variantId={activeVariant?.id ?? null}
